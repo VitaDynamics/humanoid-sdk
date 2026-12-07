@@ -41,12 +41,73 @@ float Float(py::handle value, double *observed = nullptr) {
   return result;
 }
 
+struct ParallelCmd {
+  lowlevel::AnkleFootCmdPayload type = lowlevel::AnkleFootCmdPayload_NONE;
+  lowlevel::AnkleAxisCmd axis0;
+  lowlevel::AnkleAxisCmd axis1;
+};
+
+lowlevel::AnkleAxisCmd ExtractAxis(py::handle axis,
+                                   std::array<double, 5>* observed = nullptr) {
+  const float q = Float(axis.attr("q"), observed ? &(*observed)[0] : nullptr);
+  const float dq = Float(axis.attr("dq"), observed ? &(*observed)[1] : nullptr);
+  const float tau_ff =
+      Float(axis.attr("tau_ff"), observed ? &(*observed)[2] : nullptr);
+  const float kp = Float(axis.attr("kp"), observed ? &(*observed)[3] : nullptr);
+  const float kd = Float(axis.attr("kd"), observed ? &(*observed)[4] : nullptr);
+  return lowlevel::AnkleAxisCmd(q, dq, kp, kd, tau_ff);
+}
+
+ParallelCmd ExtractParallel(
+    py::handle payload, const py::object& ab_type, const py::object& pr_type,
+    std::array<std::array<double, 5>, 2>* observed = nullptr) {
+  ParallelCmd out;
+  if (payload.is_none()) return out;
+  if (py::isinstance(payload, ab_type)) {
+    out.type = lowlevel::AnkleFootCmdPayload_AnkleAbCmd;
+    out.axis0 = ExtractAxis(payload.attr("a"), observed ? &(*observed)[0] : nullptr);
+    out.axis1 = ExtractAxis(payload.attr("b"), observed ? &(*observed)[1] : nullptr);
+    return out;
+  }
+  if (py::isinstance(payload, pr_type)) {
+    out.type = lowlevel::AnkleFootCmdPayload_AnklePrCmd;
+    out.axis0 =
+        ExtractAxis(payload.attr("pitch"), observed ? &(*observed)[0] : nullptr);
+    out.axis1 =
+        ExtractAxis(payload.attr("roll"), observed ? &(*observed)[1] : nullptr);
+    return out;
+  }
+  throw py::type_error(
+      "parallel payload must be ParallelAbCmd, ParallelPrCmd, or None");
+}
+
+flatbuffers::Offset<void> BuildParallel(flatbuffers::FlatBufferBuilder& builder,
+                                        const ParallelCmd& cmd) {
+  if (cmd.type == lowlevel::AnkleFootCmdPayload_AnkleAbCmd) {
+    lowlevel::AnkleAbCmdBuilder ab(builder);
+    ab.add_a(&cmd.axis0);
+    ab.add_b(&cmd.axis1);
+    return ab.Finish().Union();
+  }
+  if (cmd.type == lowlevel::AnkleFootCmdPayload_AnklePrCmd) {
+    lowlevel::AnklePrCmdBuilder pr(builder);
+    pr.add_pitch(&cmd.axis0);
+    pr.add_roll(&cmd.axis1);
+    return pr.Finish().Union();
+  }
+  return 0;
+}
+
 void WriteBody(flatbuffers::FlatBufferBuilder& builder,
                const std::array<lowlevel::BodyJointCmd, 31>& values,
                uint32_t protocol, const std::array<uint64_t, 6>& fields,
                uint8_t action, const std::optional<std::array<float, 4>>& quat,
                uint64_t runtime, uint64_t control, uint64_t stamp,
-               const std::string& publisher_node, uint64_t header_sequence) {
+               const std::string& publisher_node, uint64_t header_sequence,
+               uint64_t layout_fingerprint = 0,
+               const ParallelCmd& left_ankle = {},
+               const ParallelCmd& right_ankle = {},
+               const ParallelCmd& waist = {}) {
   auto string = publisher_node.empty()
                     ? flatbuffers::Offset<flatbuffers::String>()
                     : builder.CreateString(publisher_node);
@@ -57,6 +118,9 @@ void WriteBody(flatbuffers::FlatBufferBuilder& builder,
   header.add_sequence(header_sequence);
   const auto header_offset = header.Finish();
   const auto vector = builder.CreateVectorOfStructs(values.data(), values.size());
+  const auto left_offset = BuildParallel(builder, left_ankle);
+  const auto right_offset = BuildParallel(builder, right_ankle);
+  const auto waist_offset = BuildParallel(builder, waist);
   lowlevel::BodyCmdBuilder body(builder);
   body.add_aorta_header(header_offset);
   body.add_joints(vector);
@@ -75,6 +139,21 @@ void WriteBody(flatbuffers::FlatBufferBuilder& builder,
   }
   body.add_runtime_id(runtime);
   body.add_control_id(control);
+  if (layout_fingerprint != 0) {
+    body.add_layout_fingerprint(layout_fingerprint);
+  }
+  if (left_ankle.type != lowlevel::AnkleFootCmdPayload_NONE) {
+    body.add_left_ankle_type(left_ankle.type);
+    body.add_left_ankle(left_offset);
+  }
+  if (right_ankle.type != lowlevel::AnkleFootCmdPayload_NONE) {
+    body.add_right_ankle_type(right_ankle.type);
+    body.add_right_ankle(right_offset);
+  }
+  if (waist.type != lowlevel::AnkleFootCmdPayload_NONE) {
+    body.add_waist_type(waist.type);
+    body.add_waist(waist_offset);
+  }
   builder.ForceDefaults(false);
   builder.Finish(body.Finish());
 }
@@ -101,17 +180,31 @@ class BodyAllocator final : public flatbuffers::DefaultAllocator {
 };
 
 size_t BodyCapacity(const std::string& publisher_node) {
-  // Only header zero/nonzero presence changes this fixed 31-axis layout.
+  // Size across both v3 and worst-case v5 (nonzero fingerprint + all 3 union
+  // payloads populated) and all zero/nonzero header combinations.
   // These are private sizing buffers, never submitted as commands.
   std::array<lowlevel::BodyJointCmd, 31> values{};
   const std::array<uint64_t, 6> fields{};
   const std::optional<std::array<float, 4>> quat(std::array<float, 4>{1, 0, 0, 0});
+  const ParallelCmd sample_ab{lowlevel::AnkleFootCmdPayload_AnkleAbCmd,
+                              lowlevel::AnkleAxisCmd(1, 1, 1, 1, 1),
+                              lowlevel::AnkleAxisCmd(1, 1, 1, 1, 1)};
+  const ParallelCmd sample_pr{lowlevel::AnkleFootCmdPayload_AnklePrCmd,
+                              lowlevel::AnkleAxisCmd(1, 1, 1, 1, 1),
+                              lowlevel::AnkleAxisCmd(1, 1, 1, 1, 1)};
   BodyAllocator allocation;
   for (uint64_t stamp : {uint64_t{0}, uint64_t{1}}) {
     for (uint64_t sequence : {uint64_t{0}, uint64_t{1}}) {
-      flatbuffers::FlatBufferBuilder builder(256, &allocation);
-      WriteBody(builder, values, 3, fields, 18, quat, 0, 0, stamp,
-                publisher_node, sequence);
+      {
+        flatbuffers::FlatBufferBuilder builder(256, &allocation);
+        WriteBody(builder, values, 3, fields, 18, quat, 0, 0, stamp,
+                  publisher_node, sequence);
+      }
+      {
+        flatbuffers::FlatBufferBuilder builder(256, &allocation);
+        WriteBody(builder, values, 5, fields, 18, quat, 0, 0, stamp,
+                  publisher_node, sequence, 1, sample_ab, sample_pr, sample_pr);
+      }
     }
   }
   return allocation.Maximum();
@@ -184,12 +277,12 @@ py::tuple Encode(py::object command, uint64_t stamp, py::object node,
   }
   py::object protocol_value = command.attr("protocol_version");
   if (!PyLong_CheckExact(protocol_value.ptr()))
-    throw py::value_error("BodyCmd requires protocol version 3 or 4");
+    throw py::value_error("BodyCmd requires protocol version 3, 4, or 5");
   int protocol_overflow = 0;
   const auto protocol =
       PyLong_AsLongAndOverflow(protocol_value.ptr(), &protocol_overflow);
-  if (protocol_overflow || (protocol != 3 && protocol != 4))
-    throw py::value_error("BodyCmd requires protocol version 3 or 4");
+  if (protocol_overflow || (protocol != 3 && protocol != 4 && protocol != 5))
+    throw py::value_error("BodyCmd requires protocol version 3, 4, or 5");
   std::array<uint64_t, 6> fields;
   const char *names[] = {"session_id",           "sequence",
                          "input_state_id",       "input_state_ts_real_us",
@@ -197,8 +290,10 @@ py::tuple Encode(py::object command, uint64_t stamp, py::object node,
   for (size_t i = 0; i < fields.size(); ++i)
     fields[i] = command.attr(names[i]).cast<uint64_t>();
   const auto action = command.attr("action").cast<uint8_t>();
-  if (protocol == 4 && action != lowlevel::BodyCmdAction_EXTERNAL)
-    throw py::value_error("BodyCmd protocol version 4 requires EXTERNAL action");
+  if ((protocol == 4 || protocol == 5) &&
+      action != lowlevel::BodyCmdAction_EXTERNAL)
+    throw py::value_error(
+        "BodyCmd protocol version 4/5 requires EXTERNAL action");
   py::object runtime_value = command.attr("runtime_id");
   py::object control_value = command.attr("control_id");
   if (!PyLong_CheckExact(runtime_value.ptr()) || !PyLong_CheckExact(control_value.ptr()))
@@ -207,6 +302,43 @@ py::tuple Encode(py::object command, uint64_t stamp, py::object node,
   const auto control = control_value.cast<uint64_t>();
   if (runtime == 0 || control == 0)
     throw py::value_error("BodyCmd requires nonzero runtime and control IDs");
+  uint64_t layout_fingerprint = 0;
+  if (py::hasattr(command, "layout_fingerprint")) {
+    py::object fp_value = command.attr("layout_fingerprint");
+    if (!fp_value.is_none()) {
+      if (!PyLong_CheckExact(fp_value.ptr()))
+        throw py::value_error("BodyCmd layout_fingerprint must be uint64");
+      layout_fingerprint = fp_value.cast<uint64_t>();
+    }
+  }
+  py::object left_obj = py::hasattr(command, "left_ankle")
+                            ? py::object(command.attr("left_ankle"))
+                            : py::object(py::none());
+  py::object right_obj = py::hasattr(command, "right_ankle")
+                             ? py::object(command.attr("right_ankle"))
+                             : py::object(py::none());
+  py::object waist_obj = py::hasattr(command, "waist")
+                             ? py::object(command.attr("waist"))
+                             : py::object(py::none());
+  if (protocol != 5 &&
+      (!left_obj.is_none() || !right_obj.is_none() || !waist_obj.is_none()))
+    throw py::value_error(
+        "BodyCmd v3/v4 cannot carry ankle or waist AB/PR payloads");
+  ParallelCmd left_ankle{};
+  ParallelCmd right_ankle{};
+  ParallelCmd waist{};
+  std::array<std::array<std::array<double, 5>, 2>, 3> parallel_requested{};
+  if (!left_obj.is_none() || !right_obj.is_none() || !waist_obj.is_none()) {
+    auto body_types = py::module_::import("locomotion_aorta.body_types");
+    auto ab_type = body_types.attr("ParallelAbCmd");
+    auto pr_type = body_types.attr("ParallelPrCmd");
+    left_ankle = ExtractParallel(left_obj, ab_type, pr_type,
+                                 sink ? &parallel_requested[0] : nullptr);
+    right_ankle = ExtractParallel(right_obj, ab_type, pr_type,
+                                  sink ? &parallel_requested[1] : nullptr);
+    waist = ExtractParallel(waist_obj, ab_type, pr_type,
+                            sink ? &parallel_requested[2] : nullptr);
+  }
   std::optional<std::array<float, 4>> quat;
   py::object root = command.attr("root_quat");
   if (root.is_none() && action != 14) quat = std::array<float, 4>{1, 0, 0, 0};
@@ -230,7 +362,8 @@ py::tuple Encode(py::object command, uint64_t stamp, py::object node,
   flatbuffers::FlatBufferBuilder builder(body_capacity ? body_capacity : 256,
                                          &allocation);
   WriteBody(builder, values, protocol, fields, action, quat, runtime, control,
-            stamp, publisher_node, header_sequence);
+            stamp, publisher_node, header_sequence, layout_fingerprint,
+            left_ankle, right_ankle, waist);
   if (sink) {
     lt::Record wanted{}, wire{};
     wanted.kind = wire.kind = 4;
@@ -243,6 +376,12 @@ py::tuple Encode(py::object command, uint64_t stamp, py::object node,
     for (auto *r : {&wanted, &wire}) {
       lt::Integer(*r, 31);
       lt::Integer(*r, protocol);
+      if (protocol == 5) {
+        lt::Integer(*r, layout_fingerprint);
+        lt::Integer(*r, static_cast<uint64_t>(left_ankle.type));
+        lt::Integer(*r, static_cast<uint64_t>(right_ankle.type));
+        lt::Integer(*r, static_cast<uint64_t>(waist.type));
+      }
       lt::Time(*r, fields[4]);
       lt::Time(*r, fields[5]);
       lt::Time(*r, fields[3]);
@@ -252,6 +391,20 @@ py::tuple Encode(py::object command, uint64_t stamp, py::object node,
         lt::Value(wanted, requested[i][field]);
         lt::Value(wire, static_cast<float>(requested[i][field]));
       }
+    if (protocol == 5) {
+      const std::array<lowlevel::AnkleFootCmdPayload, 3> types{
+          left_ankle.type, right_ankle.type, waist.type};
+      for (size_t mech = 0; mech < 3; ++mech) {
+        const bool active = types[mech] != lowlevel::AnkleFootCmdPayload_NONE;
+        for (size_t ax = 0; ax < 2; ++ax) {
+          for (size_t field = 0; field < 5; ++field) {
+            const double val = parallel_requested[mech][ax][field];
+            lt::Value(wanted, val, active);
+            lt::Value(wire, static_cast<float>(val), active);
+          }
+        }
+      }
+    }
     sink->command(sink->owner, wanted, wire, trace_begin, lt::NowUs());
   }
   if (measure) finish = Clock::now();
@@ -504,6 +657,7 @@ PYBIND11_MODULE(_body_cmd_native, module) {
   module.attr("BODY_SCHEMA_SHA256") = BODY_CMD_SCHEMA_SHA256;
   module.attr("BODY_CMD_PROTOCOL_VERSION") = 3;
   module.attr("BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION") = 4;
+  module.attr("BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION") = 5;
   module.attr("EE_CMD_SCHEMA_SHA256") = EE_CMD_SCHEMA_SHA256;
   module.attr("EE_CMD_PROTOCOL_VERSION") = 2;
   py::class_<EECommandContext>(module, "EECommandContext")

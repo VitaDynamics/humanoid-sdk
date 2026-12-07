@@ -33,8 +33,10 @@ from ._body_codec import _same_body_description
 
 from .body_types import (
     BODY_SLOTS, BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+    BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
     BODY_STATE_PROTOCOL_VERSION, BodyState, BodyCmd, BodyJointCmd, BodyCmdAction,
     BodyInfo, GetRobotInfoResponse, ServiceStatus,
+    ParallelAxisCmd, ParallelAbCmd, ParallelPrCmd, ParallelCapability,
     _BODY_FIELD_ALL, _BODY_FIELD_KP, _BODY_FIELD_Q,
 )
 
@@ -242,6 +244,11 @@ class ExternalController:
     def status(self) -> ControlStatus | None:
         with self._condition:
             return self._latest_status
+
+    @property
+    def body_info(self) -> BodyInfo | None:
+        with self._condition:
+            return self._body_info
 
     @property
     def trace_health(self):
@@ -460,6 +467,7 @@ class ExternalController:
             root_quat=(1.0, 0.0, 0.0, 0.0),
             runtime_id=context.runtime_id,
             control_id=context.control_id,
+            layout_fingerprint=command.layout_fingerprint or body_info.layout_fingerprint,
             session_id=context.session_id,
             sequence=context.sequence,
             ts_client_created_us=command.ts_client_created_us or time.monotonic_ns() // 1000,
@@ -980,6 +988,118 @@ def _status_is_newer(
     return status.status_seq > previous.status_seq
 
 
+def _validate_parallel_axis(label: str, axis: ParallelAxisCmd) -> None:
+    if not isinstance(axis, ParallelAxisCmd):
+        raise InvalidCommandError(f'{label} must be a ParallelAxisCmd')
+    for field in ('q', 'dq', 'kp', 'kd', 'tau_ff'):
+        value = getattr(axis, field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise InvalidCommandError(f'{label}.{field} must be numeric')
+        if not -_FLOAT32_OVERFLOW_THRESHOLD < value < _FLOAT32_OVERFLOW_THRESHOLD:
+            raise InvalidCommandError(f'{label}.{field} must be finite float32')
+    if axis.kp < 0.0 or axis.kd < 0.0:
+        raise InvalidCommandError(f'{label} gains must be nonnegative')
+
+
+def _validate_parallel_payload(name: str, payload: ParallelAbCmd | ParallelPrCmd) -> None:
+    if isinstance(payload, ParallelAbCmd):
+        _validate_parallel_axis(f'{name}.a', payload.a)
+        _validate_parallel_axis(f'{name}.b', payload.b)
+        return
+    if isinstance(payload, ParallelPrCmd):
+        _validate_parallel_axis(f'{name}.pitch', payload.pitch)
+        _validate_parallel_axis(f'{name}.roll', payload.roll)
+        return
+    raise InvalidCommandError(f'{name} must be ParallelAbCmd or ParallelPrCmd')
+
+
+def _validate_parallel_capability(
+    name: str,
+    payload: ParallelAbCmd | ParallelPrCmd | None,
+    capability: ParallelCapability | None,
+) -> None:
+    enabled = capability is not None and capability.ab_pr_enabled
+    if payload is None:
+        if enabled:
+            raise InvalidCommandError(
+                f'BodyCmd v5 requires {name} AB/PR payload for this robot configuration'
+            )
+        return
+    if not enabled:
+        raise InvalidCommandError(
+            f'BodyCmd v5 {name} AB/PR payload is not supported by robot capabilities'
+        )
+    assert capability is not None
+    if isinstance(payload, ParallelAbCmd):
+        if not capability.supports_ab:
+            raise InvalidCommandError(f'{name} does not advertise AB mode support')
+        return
+    # ParallelPrCmd
+    if payload.pitch.kp == 0.0 and payload.roll.kp == 0.0:
+        if not capability.supports_pr_damping:
+            raise InvalidCommandError(f'{name} does not advertise PR damping support')
+    elif not capability.supports_pr_position:
+        raise InvalidCommandError(f'{name} does not advertise PR position support')
+
+
+_PARALLEL_MECHANISM_JOINTS: tuple[tuple[str, tuple[str, str]], ...] = (
+    ('left_ankle', ('left_ankle_pitch_joint', 'left_ankle_roll_joint')),
+    ('right_ankle', ('right_ankle_pitch_joint', 'right_ankle_roll_joint')),
+    ('waist', ('waist_roll_joint', 'waist_pitch_joint')),
+)
+_PARALLEL_AXIS_FIELD_BITS: tuple[tuple[str, int], ...] = (
+    ('q', 1 << 0),
+    ('dq', 1 << 1),
+    ('tau_ff', 1 << 2),
+    ('kp', 1 << 3),
+    ('kd', 1 << 4),
+)
+
+
+def _validate_parallel_target_scope(
+    name: str,
+    payload: ParallelAbCmd | ParallelPrCmd | None,
+    joint_pair: tuple[str, str],
+    roster: dict[str, int],
+    target_names_set: frozenset[str],
+    required_fields: int,
+    joints: tuple[BodyJointCmd, ...],
+) -> None:
+    if payload is None:
+        return
+    missing_from_roster = [j for j in joint_pair if j not in roster]
+    if missing_from_roster:
+        raise InvalidCommandError(
+            f'BodyCmd v5 {name} joints missing from confirmed roster: '
+            + ', '.join(missing_from_roster)
+        )
+    missing_from_targets = [j for j in joint_pair if j not in target_names_set]
+    if missing_from_targets:
+        raise InvalidCommandError(
+            f'BodyCmd v5 {name} payload requires explicit target_names: '
+            + ', '.join(missing_from_targets)
+        )
+    for joint_name in joint_pair:
+        slot = roster[joint_name]
+        carrier = joints[slot]
+        if any(getattr(carrier, f) != 0.0 for f in ('q', 'dq', 'tau', 'kp', 'kd')):
+            raise InvalidCommandError(
+                f'BodyCmd v5 {name} carrier slot {joint_name} (index {slot}) must be neutral'
+            )
+    axes = (
+        (('a', payload.a), ('b', payload.b))
+        if isinstance(payload, ParallelAbCmd)
+        else (('pitch', payload.pitch), ('roll', payload.roll))
+    )
+    for axis_name, axis in axes:
+        for field_name, bit in _PARALLEL_AXIS_FIELD_BITS:
+            if not (required_fields & bit) and getattr(axis, field_name) != 0.0:
+                raise InvalidCommandError(
+                    f'BodyCmd undeclared parallel field is not neutral: '
+                    f'{name}.{axis_name}.{field_name}'
+                )
+
+
 def _validate_body_targets(command: BodyCmd, body_info: BodyInfo | None,
                            target_names, required_fields) -> None:
     if (body_info is None or body_info.slot_count != BODY_SLOTS
@@ -987,6 +1107,29 @@ def _validate_body_targets(command: BodyCmd, body_info: BodyInfo | None,
             or len(set(body_info.joint_names)) != BODY_SLOTS
             or any(cap.body_index != i for i, cap in enumerate(body_info.joints))):
         raise InvalidCommandError('validated BodyInfo is required before publish')
+    if command.protocol_version == BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION:
+        if len(body_info.ankle_capabilities) != 2:
+            raise InvalidCommandError(
+                'BodyCmd v5 requires GetRobotInfo ankle_capabilities (LEFT, RIGHT)'
+            )
+        any_parallel_enabled = (
+            any(cap.ab_pr_enabled for cap in body_info.ankle_capabilities)
+            or (body_info.waist_capability is not None
+                and body_info.waist_capability.ab_pr_enabled)
+        )
+        if not any_parallel_enabled:
+            raise InvalidCommandError(
+                'BodyCmd v5 is not enabled by robot capabilities (all ankle/waist AB/PR capabilities disabled)'
+            )
+        _validate_parallel_capability(
+            'left_ankle', command.left_ankle, body_info.ankle_capabilities[0]
+        )
+        _validate_parallel_capability(
+            'right_ankle', command.right_ankle, body_info.ankle_capabilities[1]
+        )
+        _validate_parallel_capability(
+            'waist', command.waist, body_info.waist_capability
+        )
     if (not isinstance(target_names, tuple) or not target_names
             or any(not isinstance(name, str) or not name for name in target_names)
             or len(set(target_names)) != len(target_names)):
@@ -998,10 +1141,22 @@ def _validate_body_targets(command: BodyCmd, body_info: BodyInfo | None,
     roster = {name: i for i, name in enumerate(body_info.joint_names)}
     if any(name not in roster for name in target_names):
         raise InvalidCommandError('BodyCmd target is not in the confirmed roster')
+    target_names_set = frozenset(target_names)
     slots = frozenset(roster[name] for name in target_names)
     unavailable = [body_info.joint_names[i] for i in slots if body_info.joints[i].is_mock]
     if unavailable:
         raise InvalidCommandError('BodyCmd targets unavailable: ' + ', '.join(unavailable))
+    if command.protocol_version == BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION:
+        for mech_name, joint_pair in _PARALLEL_MECHANISM_JOINTS:
+            _validate_parallel_target_scope(
+                mech_name,
+                getattr(command, mech_name),
+                joint_pair,
+                roster,
+                target_names_set,
+                required_fields,
+                command.joints,
+            )
     fields = ('q', 'dq', 'tau', 'kp', 'kd')
     for i, joint in enumerate(command.joints):
         if i not in slots:
@@ -1027,8 +1182,22 @@ def _validate_command(command: BodyCmd) -> None:
     if command.action != BodyCmdAction.EXTERNAL:
         raise InvalidCommandError("ExternalController requires EXTERNAL action")
     if (type(command.protocol_version) is not int or command.protocol_version not in
-            (BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION)):
-        raise InvalidCommandError("EXTERNAL BodyCmd requires protocol version 3 (PR) or 4 (motor AB)")
+            (BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+             BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION)):
+        raise InvalidCommandError(
+            "EXTERNAL BodyCmd requires protocol version 3 (PR), 4 (motor AB), or 5 (per-foot/waist AB/PR)"
+        )
+    if command.protocol_version != BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION:
+        if (command.left_ankle is not None or command.right_ankle is not None
+                or command.waist is not None):
+            raise InvalidCommandError(
+                "BodyCmd v3/v4 cannot carry per-foot ankle or parallel waist payloads"
+            )
+    else:
+        for name in ('left_ankle', 'right_ankle', 'waist'):
+            payload = getattr(command, name)
+            if payload is not None:
+                _validate_parallel_payload(name, payload)
     for name in ('input_state_id', 'input_state_ts_real_us', 'ts_client_created_us'):
         value = getattr(command, name)
         if name == 'ts_client_created_us':

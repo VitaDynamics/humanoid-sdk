@@ -22,6 +22,109 @@ struct Imu {
   std::optional<lowlevel::BodyImuState> state;
 };
 
+struct DualSpace {
+  float theta_a, theta_b, dtheta_a, dtheta_b, tau_a, tau_b;
+  bool tau_a_valid, tau_b_valid;
+  uint64_t ab_timestamp_us;
+  bool ab_valid, ab_fresh;
+  float pitch_q, roll_q, pitch_dq, roll_dq, pitch_tau, roll_tau;
+  bool tau_pr_valid;
+  uint64_t pr_timestamp_us;
+  bool pr_valid, pr_fresh;
+  uint8_t requested_mode, effective_state;
+  float u_des_a, u_des_b, du_des_a, du_des_b;
+  float kp_sent_a, kp_sent_b, kd_sent_a, kd_sent_b;
+  float tau_ff_sent_a, tau_ff_sent_b;
+  float reconstructed_cmd_tau_a, reconstructed_cmd_tau_b;
+  bool reconstructed_cmd_tau_valid;
+  bool q_oob, velocity_guarded, torque_stop_guarded;
+  bool residual_saturated, feedforward_saturated, total_tau_clamped;
+  bool handover_continuity_unavailable, handover_truncated, execution_fault;
+  uint64_t applied_session_id, applied_sequence, ts_first_output_us;
+  bool applied_key_valid;
+  uint8_t association_source_type;
+  double dpitch_exec, droll_exec;
+  double handover_torque_delta_a, handover_torque_delta_b;
+};
+
+DualSpace ReadDualSpace(const lowlevel::AnkleDualSpaceState *v) {
+  return DualSpace{
+      v->theta_a(),
+      v->theta_b(),
+      v->dtheta_a(),
+      v->dtheta_b(),
+      v->tau_a(),
+      v->tau_b(),
+      v->tau_a_valid(),
+      v->tau_b_valid(),
+      v->ab_timestamp_us(),
+      v->ab_valid(),
+      v->ab_fresh(),
+      v->pitch_q(),
+      v->roll_q(),
+      v->pitch_dq(),
+      v->roll_dq(),
+      v->pitch_tau(),
+      v->roll_tau(),
+      v->tau_pr_valid(),
+      v->pr_timestamp_us(),
+      v->pr_valid(),
+      v->pr_fresh(),
+      static_cast<uint8_t>(v->requested_mode()),
+      static_cast<uint8_t>(v->effective_state()),
+      v->u_des_a(),
+      v->u_des_b(),
+      v->du_des_a(),
+      v->du_des_b(),
+      v->kp_sent_a(),
+      v->kp_sent_b(),
+      v->kd_sent_a(),
+      v->kd_sent_b(),
+      v->tau_ff_sent_a(),
+      v->tau_ff_sent_b(),
+      v->reconstructed_cmd_tau_a(),
+      v->reconstructed_cmd_tau_b(),
+      v->reconstructed_cmd_tau_valid(),
+      v->q_oob(),
+      v->velocity_guarded(),
+      v->torque_stop_guarded(),
+      v->residual_saturated(),
+      v->feedforward_saturated(),
+      v->total_tau_clamped(),
+      v->handover_continuity_unavailable(),
+      v->handover_truncated(),
+      v->execution_fault(),
+      v->applied_session_id(),
+      v->applied_sequence(),
+      v->ts_first_output_us(),
+      v->applied_key_valid(),
+      v->association_source_type(),
+      v->dpitch_exec(),
+      v->droll_exec(),
+      v->handover_torque_delta_a(),
+      v->handover_torque_delta_b(),
+  };
+}
+
+py::object BuildDualSpace(const DualSpace &s, const py::object &dual_type) {
+  return dual_type(
+      s.theta_a, s.theta_b, s.dtheta_a, s.dtheta_b, s.tau_a, s.tau_b,
+      s.tau_a_valid, s.tau_b_valid, s.ab_timestamp_us, s.ab_valid, s.ab_fresh,
+      s.pitch_q, s.roll_q, s.pitch_dq, s.roll_dq, s.pitch_tau, s.roll_tau,
+      s.tau_pr_valid, s.pr_timestamp_us, s.pr_valid, s.pr_fresh,
+      s.requested_mode, s.effective_state, s.u_des_a, s.u_des_b, s.du_des_a,
+      s.du_des_b, s.kp_sent_a, s.kp_sent_b, s.kd_sent_a, s.kd_sent_b,
+      s.tau_ff_sent_a, s.tau_ff_sent_b, s.reconstructed_cmd_tau_a,
+      s.reconstructed_cmd_tau_b, s.reconstructed_cmd_tau_valid, s.q_oob,
+      s.velocity_guarded, s.torque_stop_guarded, s.residual_saturated,
+      s.feedforward_saturated, s.total_tau_clamped,
+      s.handover_continuity_unavailable, s.handover_truncated,
+      s.execution_fault, s.applied_session_id, s.applied_sequence,
+      s.ts_first_output_us, s.applied_key_valid, s.association_source_type,
+      s.dpitch_exec, s.droll_exec, s.handover_torque_delta_a,
+      s.handover_torque_delta_b);
+}
+
 struct State {
   uint32_t protocol, roster;
   uint64_t id, real, pub, consumed, session, sequence, output;
@@ -31,6 +134,8 @@ struct State {
   uint64_t runtime_id;
   std::vector<lowlevel::BodyJointState> joints;
   std::vector<Imu> imus;
+  std::vector<DualSpace> ankles;
+  std::optional<DualSpace> waist;
 };
 
 template <uint16_t N>
@@ -96,6 +201,18 @@ State ReadState(const uint8_t *data, size_t size, size_t offset) {
       result.imus.push_back(imu);
     }
   }
+  if (const auto *ankles = view->ankles()) {
+    if (ankles->size() != 0 && ankles->size() != 2)
+      throw std::invalid_argument(
+          "BodyState ankles vector must be empty or have exactly 2 entries");
+    result.ankles.reserve(ankles->size());
+    for (const auto *ankle : *ankles) {
+      result.ankles.push_back(ReadDualSpace(ankle));
+    }
+  }
+  if (const auto *waist = view->waist()) {
+    result.waist = ReadDualSpace(waist);
+  }
   return result;
 }
 
@@ -151,7 +268,8 @@ lt::Reference Capture(const State &v, lt::Sink *sink) {
 
 py::object Decode(State result, const py::object &state_type,
                   const py::object &joint_type, const py::object &imu_type,
-                  const py::object &sample_type, lt::Sink *sink) {
+                  const py::object &sample_type, const py::object &dual_type,
+                  lt::Sink *sink) {
   const auto reference = Capture(result, sink);
   py::tuple joints(result.joints.size());
   for (size_t i = 0; i < result.joints.size(); ++i) {
@@ -172,12 +290,18 @@ py::object Decode(State result, const py::object &state_type,
     imus[i] = sample_type(imu.location, state, imu.status, imu.sampled,
                           imu.acquired, imu.ingested, imu.assembled);
   }
+  py::tuple ankles(result.ankles.size());
+  for (size_t i = 0; i < result.ankles.size(); ++i) {
+    ankles[i] = BuildDualSpace(result.ankles[i], dual_type);
+  }
+  py::object waist =
+      result.waist ? BuildDualSpace(*result.waist, dual_type) : py::none();
   py::object dto =
       state_type(result.id, joints, result.protocol, result.roster, result.real,
                  result.pub, result.consumed, result.attitude, imus,
                  result.session, result.sequence, result.output,
                  RuntimeId(result), result.control,
-                 result.key_valid, result.source_type);
+                 result.key_valid, result.source_type, ankles, waist);
   lt::Attach(dto, reference);
   return dto;
 }
@@ -318,21 +442,23 @@ void BindBodyState(py::module_ &module) {
   module.def(
       "decode_state",
       [state = types.attr("BodyState"), joint = types.attr("BodyJointState"),
-       imu = types.attr("BodyImuState"), sample = types.attr("BodyImuSample")](
+       imu = types.attr("BodyImuState"), sample = types.attr("BodyImuSample"),
+       dual = types.attr("ParallelDualSpaceState")](
           py::buffer input, size_t offset, py::object sink) {
         return Decode(ReadOwnedState(input, offset), state, joint, imu, sample,
-                      lt::GetSink(sink));
+                      dual, lt::GetSink(sink));
       },
       py::arg("payload"), py::arg("table_offset") = 0,
       py::arg("trace_sink") = py::none());
   module.def(
       "decode_state",
       [state = types.attr("BodyState"), joint = types.attr("BodyJointState"),
-       imu = types.attr("BodyImuState"), sample = types.attr("BodyImuSample")](
+       imu = types.attr("BodyImuState"), sample = types.attr("BodyImuSample"),
+       dual = types.attr("ParallelDualSpaceState")](
           const body_pull::Sample &input, size_t offset, py::object sink) {
         const auto [data, size] = input.Bytes();
         return Decode(ReadState(data, size, offset), state, joint, imu, sample,
-                      lt::GetSink(sink));
+                      dual, lt::GetSink(sink));
       },
       py::arg("payload"), py::arg("table_offset") = 0,
       py::arg("trace_sink") = py::none());

@@ -835,3 +835,138 @@ class RobotInfoRuntimeR3Test(unittest.TestCase):
         self.assertEqual(decoded.error_message, 'right unavailable')
         self.assertEqual(decoded.runtime_id, 11)
         self.assertEqual(decoded.info.ts_info_us, 987)
+
+
+class ParallelWaistAnkleV5CodecTest(unittest.TestCase):
+    def test_body_cmd_v5_encodes_left_right_ankle_and_waist_unions_and_preserves_v4(self):
+        from locomotion_aorta import (
+            BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+            BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            ParallelAxisCmd, ParallelAbCmd, ParallelPrCmd,
+        )
+        from lowlevel.AnkleFootCmdPayload import AnkleFootCmdPayload
+        base = make_command()
+        # Explicit v4 motor-theta still encodes cleanly with NONE unions.
+        v4_cmd = dataclasses.replace(base, protocol_version=BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION)
+        v4_view = module('BodyCmd').BodyCmd.GetRootAs(encode(v4_cmd))
+        self.assertEqual(v4_view.ProtocolVersion(), 4)
+        self.assertEqual(v4_view.LeftAnkleType(), AnkleFootCmdPayload.NONE)
+        self.assertEqual(v4_view.RightAnkleType(), AnkleFootCmdPayload.NONE)
+        self.assertEqual(v4_view.WaistType(), AnkleFootCmdPayload.NONE)
+
+        # v4 carrying waist must raise ValueError.
+        axis = ParallelAxisCmd(q=0.1, dq=0.02, kp=25.0, kd=1.2, tau_ff=0.3)
+        with self.assertRaises(ValueError):
+            encode(dataclasses.replace(v4_cmd, waist=ParallelAbCmd(a=axis, b=axis)))
+
+        # v5 carrying left AB, right PR, and waist PR round-trips all axes and fingerprint.
+        v5_cmd = dataclasses.replace(
+            base,
+            protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            layout_fingerprint=0x1122334455667788,
+            left_ankle=ParallelAbCmd(
+                a=ParallelAxisCmd(q=0.10, dq=0.01, kp=30.0, kd=1.2, tau_ff=0.25),
+                b=ParallelAxisCmd(q=-0.12, dq=-0.02, kp=32.0, kd=1.3, tau_ff=-0.20),
+            ),
+            right_ankle=ParallelPrCmd(
+                pitch=ParallelAxisCmd(q=0.15, dq=0.03, kp=60.0, kd=2.5, tau_ff=0.5),
+                roll=ParallelAxisCmd(q=-0.05, dq=-0.01, kp=30.0, kd=1.0, tau_ff=-0.1),
+            ),
+            waist=ParallelPrCmd(
+                pitch=ParallelAxisCmd(q=0.08, dq=0.02, kp=120.0, kd=4.0, tau_ff=1.2),
+                roll=ParallelAxisCmd(q=-0.04, dq=-0.01, kp=90.0, kd=3.0, tau_ff=-0.8),
+            ),
+        )
+        wire = module('BodyCmd').BodyCmd.GetRootAs(encode(v5_cmd))
+        self.assertEqual(wire.ProtocolVersion(), 5)
+        self.assertEqual(wire.LayoutFingerprint(), 0x1122334455667788)
+        self.assertEqual(wire.LeftAnkleType(), AnkleFootCmdPayload.AnkleAbCmd)
+        self.assertEqual(wire.RightAnkleType(), AnkleFootCmdPayload.AnklePrCmd)
+        self.assertEqual(wire.WaistType(), AnkleFootCmdPayload.AnklePrCmd)
+        waist_ab_mod = module('AnklePrCmd').AnklePrCmd()
+        waist_ab_mod.Init(wire.Waist().Bytes, wire.Waist().Pos)
+        self.assertAlmostEqual(waist_ab_mod.Pitch().Kp(), 120.0, places=5)
+        self.assertAlmostEqual(waist_ab_mod.Roll().Q(), -0.04, places=5)
+
+    def test_robot_info_decodes_waist_capability_and_old_omitted_info(self):
+        from aorta.services.humanoid_locomotion.GetRobotInfoResponse import (
+            GetRobotInfoResponseT, GetRobotInfoResponse,
+        )
+        cap_t = module('AnkleFootCapabilityInfo').AnkleFootCapabilityInfoT
+        waist_t = cap_t(
+            active=True, supportsAb=True, supportsPrDamping=True, supportsPrPosition=True,
+            prRollRequiresPositivePitchKp=False,
+            motorAMin=-0.9964, motorAMax=0.8849, motorBMin=-0.8849, motorBMax=0.9964,
+            motorTauMax=30.0, neutralPitchColSs=6.6919, neutralRollColSs=1.1315,
+            jointTorqueEnforceMotorTauCap=True, prBoxRadiallyProjected=True,
+        )
+        joint_cap_t = module('BodyJointCapability').BodyJointCapabilityT
+        motor_id_t = module('BodyMotorIdentity').BodyMotorIdentityT
+        body_t = module('BodyInfo').BodyInfoT(
+            rosterVersion=2, slotCount=31,
+            jointNames=[f'j_{i}' for i in range(31)],
+            joints=[joint_cap_t(bodyIndex=i, slotRole=BodySlotRole.ACTIVE, isMock=False,
+                                supportedFields=31, validLimits=0) for i in range(31)],
+            motorIdentities=[motor_id_t(bus='can0', nodeId=i, present=True) for i in range(31)],
+            layoutFingerprint=0xABCDEF01,
+            ankleCapabilities=[cap_t(active=True, supportsAb=True), cap_t(active=True, supportsAb=True)],
+            waistCapability=waist_t,
+        )
+        info_t = module('RobotInfo').RobotInfoT(
+            protocolVersion=2, tsInfoUs=555, body=body_t,
+            endEffectors=[module('EndEffectorCapability').EndEffectorCapabilityT(
+                side=s, isMock=True, ready=False, status=ServiceStatus.SUCCESS, reason='') for s in (1, 2)],
+        )
+        resp_t = GetRobotInfoResponseT(status=ServiceStatus.SUCCESS, info=info_t, errorMessage='', runtimeId=77)
+        builder = flatbuffers.Builder(1024)
+        builder.Finish(resp_t.Pack(builder))
+        decoded = codec.decode_robot_info_response(GetRobotInfoResponse.GetRootAs(builder.Output()))
+        self.assertEqual(decoded.info.body.layout_fingerprint, 0xABCDEF01)
+        self.assertEqual(len(decoded.info.body.ankle_capabilities), 2)
+        wc = decoded.info.body.waist_capability
+        self.assertIsNotNone(wc)
+        self.assertTrue(wc.ab_pr_enabled)
+        self.assertAlmostEqual(wc.motor_a_min, -0.9964, places=4)
+        self.assertAlmostEqual(wc.motor_b_max, 0.9964, places=4)
+        self.assertAlmostEqual(wc.neutral_roll_col_ss, 1.1315, places=4)
+        self.assertTrue(wc.joint_torque_enforce_motor_tau_cap)
+        self.assertTrue(wc.pr_box_radially_projected)
+
+        # Old server without waistCapability -> waist_capability is None.
+        body_t.waistCapability = None
+        builder2 = flatbuffers.Builder(1024)
+        builder2.Finish(resp_t.Pack(builder2))
+        decoded_old = codec.decode_robot_info_response(GetRobotInfoResponse.GetRootAs(builder2.Output()))
+        self.assertIsNone(decoded_old.info.body.waist_capability)
+
+    def test_body_state_python_reference_decodes_ankles_and_waist_dual_space_state(self):
+        from locomotion_aorta import AnkleRequestedMode, AnkleControlState
+        _, view = make_state()
+        obj = module('BodyState').BodyStateT.InitFromObj(view)
+        dual_t = module('AnkleDualSpaceState').AnkleDualSpaceStateT
+        obj.ankles = [
+            dual_t(thetaA=0.1, thetaB=-0.1, abValid=True, abFresh=True,
+                   requestedMode=AnkleRequestedMode.AB, effectiveState=AnkleControlState.MOTOR_PD,
+                   appliedSequence=10),
+            dual_t(pitchQ=0.05, rollQ=-0.02, prValid=True, prFresh=True,
+                   requestedMode=AnkleRequestedMode.PR, effectiveState=AnkleControlState.VIRTUAL_PD,
+                   dpitchExec=0.125, handoverTorqueDeltaA=-1.5, appliedSequence=10),
+        ]
+        obj.waist = dual_t(
+            thetaA=0.2, thetaB=-0.15, abValid=True, abFresh=True,
+            pitchQ=0.04, rollQ=0.01, prValid=True, prFresh=True,
+            requestedMode=AnkleRequestedMode.PR, effectiveState=AnkleControlState.VIRTUAL_PD,
+            totalTauClamped=True, appliedSessionId=7, appliedSequence=11,
+            tsFirstOutputUs=999, appliedKeyValid=True, associationSourceType=1,
+        )
+        builder = flatbuffers.Builder(2048)
+        builder.Finish(obj.Pack(builder))
+        decoded = codec._decode_body_state_python(module('BodyState').BodyState.GetRootAs(builder.Output()))
+        self.assertEqual(len(decoded.ankles), 2)
+        self.assertAlmostEqual(decoded.ankles[1].dpitch_exec, 0.125)
+        self.assertAlmostEqual(decoded.ankles[1].handover_torque_delta_a, -1.5)
+        self.assertIsNotNone(decoded.waist)
+        self.assertTrue(decoded.waist.total_tau_clamped)
+        self.assertEqual(decoded.waist.applied_sequence, 11)
+        self.assertEqual(decoded.waist.requested_mode, AnkleRequestedMode.PR)
+        self.assertEqual(decoded.waist.effective_state, AnkleControlState.VIRTUAL_PD)

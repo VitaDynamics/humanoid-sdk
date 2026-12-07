@@ -54,7 +54,10 @@ __all__ = [
 
 from .body_types import (
     BODY_SLOTS, BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
-    BODY_STATE_PROTOCOL_VERSION, BodyJointCmd, BodyCmd, BodyCmdAction,
+    BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION, BODY_STATE_PROTOCOL_VERSION,
+    AnkleRequestedMode, AnkleControlState, ParallelAxisCmd, ParallelAbCmd,
+    ParallelPrCmd, ParallelCapability, ParallelDualSpaceState,
+    BodyJointCmd, BodyCmd, BodyCmdAction,
     BodyState, BodyJointState, BodyImuState, BodyImuSample, BodyImuLocation,
     BodySampleStatus, JointError, BodySlotRole, BodyJointCapability,
     BodyMotorIdentity, BodyInfo, RobotInfo, EndEffectorCapability,
@@ -62,7 +65,10 @@ from .body_types import (
 )
 __all__ += [
     "BODY_SLOTS", "BODY_CMD_PROTOCOL_VERSION", "BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION",
-    "BODY_STATE_PROTOCOL_VERSION", "BodyJointCmd", "BodyCmd", "BodyCmdAction",
+    "BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION", "BODY_STATE_PROTOCOL_VERSION",
+    "AnkleRequestedMode", "AnkleControlState", "ParallelAxisCmd", "ParallelAbCmd",
+    "ParallelPrCmd", "ParallelCapability", "ParallelDualSpaceState",
+    "BodyJointCmd", "BodyCmd", "BodyCmdAction",
     "BodyState", "BodyJointState", "BodyImuState", "BodyImuSample", "BodyImuLocation",
     "BodySampleStatus", "JointError", "BodySlotRole", "BodyJointCapability",
     "BodyMotorIdentity", "BodyInfo", "RobotInfo", "EndEffectorCapability",

@@ -29,6 +29,7 @@ struct ErrorInfoMsg;
 struct GetRobotInfoRequestMsg;
 struct GetRobotInfoResponseMsg;
 struct AortaHeaderMsg;
+struct AnkleFootCapabilityInfoMsg;
 struct BodyInfoMsg;
 struct BodyMotorIdentityMsg;
 struct RobotInfoMsg;
@@ -71,6 +72,45 @@ struct AortaHeaderMsg {
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_AORTAHEADERMSG_DEFINED
 
+#ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ANKLEFOOTCAPABILITYINFOMSG_DEFINED
+#define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ANKLEFOOTCAPABILITYINFOMSG_DEFINED 1
+struct AnkleFootCapabilityInfoMsg {
+  std::optional<bool> active;
+  std::optional<bool> supports_ab;
+  std::optional<bool> supports_pr_damping;
+  std::optional<bool> supports_pr_position;
+  std::optional<bool> pr_roll_requires_positive_pitch_kp;
+  std::optional<float> motor_a_min;
+  std::optional<float> motor_a_max;
+  std::optional<float> motor_b_min;
+  std::optional<float> motor_b_max;
+  std::optional<float> pitch_min;
+  std::optional<float> pitch_max;
+  std::optional<float> roll_min;
+  std::optional<float> roll_max;
+  std::optional<float> ab_kp_max;
+  std::optional<float> ab_kd_max;
+  std::optional<float> ab_feedforward_common_scale_max;
+  std::optional<float> motor_tau_max;
+  std::optional<float> motor_qd_max;
+  std::optional<float> pr_kp_pitch_max;
+  std::optional<float> pr_kd_pitch_min;
+  std::optional<float> pr_kd_pitch_max;
+  std::optional<float> pr_kp_roll_max;
+  std::optional<float> pr_kd_roll_max;
+  std::optional<float> kd_motor_min_position;
+  std::optional<float> pr_damping_kd_max;
+  std::optional<float> residual_tau_max;
+  std::optional<float> feedforward_tau_max;
+  std::optional<bool> torque_lpf_enabled;
+  std::optional<float> torque_lpf_cutoff_rad_s;
+  std::optional<double> neutral_pitch_col_ss;
+  std::optional<double> neutral_roll_col_ss;
+  std::optional<bool> joint_torque_enforce_motor_tau_cap;
+  std::optional<bool> pr_box_radially_projected;
+};
+#endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ANKLEFOOTCAPABILITYINFOMSG_DEFINED
+
 #ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_BODYINFOMSG_DEFINED
 #define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_BODYINFOMSG_DEFINED 1
 struct BodyInfoMsg {
@@ -79,6 +119,9 @@ struct BodyInfoMsg {
   std::optional<std::vector<std::string>> joint_names;
   std::optional<std::vector<::lowlevel::BodyJointCapability>> joints;
   std::optional<std::vector<std::shared_ptr<BodyMotorIdentityMsg>>> motor_identities;
+  std::optional<std::uint64_t> layout_fingerprint;
+  std::optional<std::vector<std::shared_ptr<AnkleFootCapabilityInfoMsg>>> ankle_capabilities;
+  std::optional<std::shared_ptr<AnkleFootCapabilityInfoMsg>> waist_capability;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_BODYINFOMSG_DEFINED
 
@@ -222,6 +265,10 @@ inline flatbuffers::Offset<aorta::sys::AortaHeader> BuildAortaHeaderTyped(
     flatbuffers::FlatBufferBuilder& builder,
     const ::aorta::services::humanoid_locomotion::AortaHeaderMsg& msg,
     flatbuffers::Offset<aorta::sys::AortaHeader> header);
+inline flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo> BuildAnkleFootCapabilityInfoTyped(
+    flatbuffers::FlatBufferBuilder& builder,
+    const ::aorta::services::humanoid_locomotion::AnkleFootCapabilityInfoMsg& msg,
+    flatbuffers::Offset<aorta::sys::AortaHeader> header);
 inline flatbuffers::Offset<lowlevel::BodyInfo> BuildBodyInfoTyped(
     flatbuffers::FlatBufferBuilder& builder,
     const ::aorta::services::humanoid_locomotion::BodyInfoMsg& msg,
@@ -342,6 +389,114 @@ inline flatbuffers::Offset<aorta::sys::AortaHeader> BuildAortaHeaderTyped(
   return root_builder.Finish();
 }
 
+inline flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo> BuildAnkleFootCapabilityInfoTyped(
+    flatbuffers::FlatBufferBuilder& builder,
+    const ::aorta::services::humanoid_locomotion::AnkleFootCapabilityInfoMsg& msg,
+    flatbuffers::Offset<aorta::sys::AortaHeader> header) {
+  ::lowlevel::AnkleFootCapabilityInfoBuilder root_builder(builder);
+  (void)header;
+  if (msg.active.has_value()) {
+    root_builder.add_active(msg.active.value());
+  }
+  if (msg.supports_ab.has_value()) {
+    root_builder.add_supports_ab(msg.supports_ab.value());
+  }
+  if (msg.supports_pr_damping.has_value()) {
+    root_builder.add_supports_pr_damping(msg.supports_pr_damping.value());
+  }
+  if (msg.supports_pr_position.has_value()) {
+    root_builder.add_supports_pr_position(msg.supports_pr_position.value());
+  }
+  if (msg.pr_roll_requires_positive_pitch_kp.has_value()) {
+    root_builder.add_pr_roll_requires_positive_pitch_kp(msg.pr_roll_requires_positive_pitch_kp.value());
+  }
+  if (msg.motor_a_min.has_value()) {
+    root_builder.add_motor_a_min(msg.motor_a_min.value());
+  }
+  if (msg.motor_a_max.has_value()) {
+    root_builder.add_motor_a_max(msg.motor_a_max.value());
+  }
+  if (msg.motor_b_min.has_value()) {
+    root_builder.add_motor_b_min(msg.motor_b_min.value());
+  }
+  if (msg.motor_b_max.has_value()) {
+    root_builder.add_motor_b_max(msg.motor_b_max.value());
+  }
+  if (msg.pitch_min.has_value()) {
+    root_builder.add_pitch_min(msg.pitch_min.value());
+  }
+  if (msg.pitch_max.has_value()) {
+    root_builder.add_pitch_max(msg.pitch_max.value());
+  }
+  if (msg.roll_min.has_value()) {
+    root_builder.add_roll_min(msg.roll_min.value());
+  }
+  if (msg.roll_max.has_value()) {
+    root_builder.add_roll_max(msg.roll_max.value());
+  }
+  if (msg.ab_kp_max.has_value()) {
+    root_builder.add_ab_kp_max(msg.ab_kp_max.value());
+  }
+  if (msg.ab_kd_max.has_value()) {
+    root_builder.add_ab_kd_max(msg.ab_kd_max.value());
+  }
+  if (msg.ab_feedforward_common_scale_max.has_value()) {
+    root_builder.add_ab_feedforward_common_scale_max(msg.ab_feedforward_common_scale_max.value());
+  }
+  if (msg.motor_tau_max.has_value()) {
+    root_builder.add_motor_tau_max(msg.motor_tau_max.value());
+  }
+  if (msg.motor_qd_max.has_value()) {
+    root_builder.add_motor_qd_max(msg.motor_qd_max.value());
+  }
+  if (msg.pr_kp_pitch_max.has_value()) {
+    root_builder.add_pr_kp_pitch_max(msg.pr_kp_pitch_max.value());
+  }
+  if (msg.pr_kd_pitch_min.has_value()) {
+    root_builder.add_pr_kd_pitch_min(msg.pr_kd_pitch_min.value());
+  }
+  if (msg.pr_kd_pitch_max.has_value()) {
+    root_builder.add_pr_kd_pitch_max(msg.pr_kd_pitch_max.value());
+  }
+  if (msg.pr_kp_roll_max.has_value()) {
+    root_builder.add_pr_kp_roll_max(msg.pr_kp_roll_max.value());
+  }
+  if (msg.pr_kd_roll_max.has_value()) {
+    root_builder.add_pr_kd_roll_max(msg.pr_kd_roll_max.value());
+  }
+  if (msg.kd_motor_min_position.has_value()) {
+    root_builder.add_kd_motor_min_position(msg.kd_motor_min_position.value());
+  }
+  if (msg.pr_damping_kd_max.has_value()) {
+    root_builder.add_pr_damping_kd_max(msg.pr_damping_kd_max.value());
+  }
+  if (msg.residual_tau_max.has_value()) {
+    root_builder.add_residual_tau_max(msg.residual_tau_max.value());
+  }
+  if (msg.feedforward_tau_max.has_value()) {
+    root_builder.add_feedforward_tau_max(msg.feedforward_tau_max.value());
+  }
+  if (msg.torque_lpf_enabled.has_value()) {
+    root_builder.add_torque_lpf_enabled(msg.torque_lpf_enabled.value());
+  }
+  if (msg.torque_lpf_cutoff_rad_s.has_value()) {
+    root_builder.add_torque_lpf_cutoff_rad_s(msg.torque_lpf_cutoff_rad_s.value());
+  }
+  if (msg.neutral_pitch_col_ss.has_value()) {
+    root_builder.add_neutral_pitch_col_ss(msg.neutral_pitch_col_ss.value());
+  }
+  if (msg.neutral_roll_col_ss.has_value()) {
+    root_builder.add_neutral_roll_col_ss(msg.neutral_roll_col_ss.value());
+  }
+  if (msg.joint_torque_enforce_motor_tau_cap.has_value()) {
+    root_builder.add_joint_torque_enforce_motor_tau_cap(msg.joint_torque_enforce_motor_tau_cap.value());
+  }
+  if (msg.pr_box_radially_projected.has_value()) {
+    root_builder.add_pr_box_radially_projected(msg.pr_box_radially_projected.value());
+  }
+  return root_builder.Finish();
+}
+
 inline flatbuffers::Offset<lowlevel::BodyInfo> BuildBodyInfoTyped(
     flatbuffers::FlatBufferBuilder& builder,
     const ::aorta::services::humanoid_locomotion::BodyInfoMsg& msg,
@@ -373,6 +528,25 @@ inline flatbuffers::Offset<lowlevel::BodyInfo> BuildBodyInfoTyped(
     }
     motor_identities_offset = builder.CreateVector(offsets);
   }
+  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<::lowlevel::AnkleFootCapabilityInfo>>> ankle_capabilities_offset;
+  if (msg.ankle_capabilities.has_value()) {
+    ::aorta::detail::ScratchVector<flatbuffers::Offset<::lowlevel::AnkleFootCapabilityInfo>> offsets_scratch;
+    auto& offsets = offsets_scratch.get();
+    offsets.reserve(msg.ankle_capabilities.value().size());
+    for (const auto& item_ptr : msg.ankle_capabilities.value()) {
+      if (!item_ptr) {
+        continue;
+      }
+      offsets.push_back(BuildAnkleFootCapabilityInfoTyped(builder, *item_ptr, {}));
+    }
+    ankle_capabilities_offset = builder.CreateVector(offsets);
+  }
+  flatbuffers::Offset<::lowlevel::AnkleFootCapabilityInfo> waist_capability_offset;
+  if (msg.waist_capability.has_value()) {
+    if (msg.waist_capability.value()) {
+      waist_capability_offset = BuildAnkleFootCapabilityInfoTyped(builder, *msg.waist_capability.value(), {});
+    }
+  }
   ::lowlevel::BodyInfoBuilder root_builder(builder);
   (void)header;
   if (msg.roster_version.has_value()) {
@@ -389,6 +563,15 @@ inline flatbuffers::Offset<lowlevel::BodyInfo> BuildBodyInfoTyped(
   }
   if (motor_identities_offset.o != 0) {
     root_builder.add_motor_identities(motor_identities_offset);
+  }
+  if (msg.layout_fingerprint.has_value()) {
+    root_builder.add_layout_fingerprint(msg.layout_fingerprint.value());
+  }
+  if (ankle_capabilities_offset.o != 0) {
+    root_builder.add_ankle_capabilities(ankle_capabilities_offset);
+  }
+  if (waist_capability_offset.o != 0) {
+    root_builder.add_waist_capability(waist_capability_offset);
   }
   return root_builder.Finish();
 }

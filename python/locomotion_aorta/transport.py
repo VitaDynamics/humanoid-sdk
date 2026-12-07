@@ -11,9 +11,13 @@ from ._body_codec import create_body_cmd, decode_body_state, decode_robot_info_r
 from .body_types import (
     BODY_CMD_PROTOCOL_VERSION,
     BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+    BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+    AnkleFootCmdPayload,
     BodyCmd,
     BodyCmdAction,
     GetRobotInfoResponse,
+    ParallelAbCmd,
+    ParallelPrCmd,
 )
 from .types import (
     ControlAck,
@@ -378,20 +382,56 @@ def _fill_control_request(
     return module.ControlRequestEnd(builder)
 
 
+def _build_parallel_payload(builder: Any, payload: ParallelAbCmd | ParallelPrCmd | None) -> tuple[int, int]:
+    if payload is None:
+        return AnkleFootCmdPayload.NONE, 0
+    from lowlevel.AnkleAxisCmd import CreateAnkleAxisCmd
+    if isinstance(payload, ParallelAbCmd):
+        from lowlevel import AnkleAbCmd as ab_mod
+        ab_mod.AnkleAbCmdStart(builder)
+        ab_mod.AnkleAbCmdAddA(builder, CreateAnkleAxisCmd(
+            builder, payload.a.q, payload.a.dq, payload.a.kp, payload.a.kd, payload.a.tau_ff))
+        ab_mod.AnkleAbCmdAddB(builder, CreateAnkleAxisCmd(
+            builder, payload.b.q, payload.b.dq, payload.b.kp, payload.b.kd, payload.b.tau_ff))
+        return AnkleFootCmdPayload.AnkleAbCmd, ab_mod.AnkleAbCmdEnd(builder)
+    if isinstance(payload, ParallelPrCmd):
+        from lowlevel import AnklePrCmd as pr_mod
+        pr_mod.AnklePrCmdStart(builder)
+        pr_mod.AnklePrCmdAddPitch(builder, CreateAnkleAxisCmd(
+            builder, payload.pitch.q, payload.pitch.dq, payload.pitch.kp, payload.pitch.kd, payload.pitch.tau_ff))
+        pr_mod.AnklePrCmdAddRoll(builder, CreateAnkleAxisCmd(
+            builder, payload.roll.q, payload.roll.dq, payload.roll.kp, payload.roll.kd, payload.roll.tau_ff))
+        return AnkleFootCmdPayload.AnklePrCmd, pr_mod.AnklePrCmdEnd(builder)
+    raise TypeError('parallel payload must be ParallelAbCmd, ParallelPrCmd, or None')
+
+
 def _fill_body_cmd(
     bindings: _AortaBindings, command: BodyCmd, builder: Any, header: int,
 ) -> int:
     module = bindings.body_cmd_module
     if (type(command.protocol_version) is not int
             or command.protocol_version not in (
-                BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION)
-            or (command.protocol_version == BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION
+                BODY_CMD_PROTOCOL_VERSION,
+                BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+                BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION)
+            or (command.protocol_version in (
+                BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+                BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION)
                 and command.action != BodyCmdAction.EXTERNAL)
             or type(command.runtime_id) is not int
             or not 0 < command.runtime_id < 2**64
             or type(command.control_id) is not int or not 0 < command.control_id < 2**64):
-        raise ValueError('BodyCmd requires version 3 or EXTERNAL version 4 and nonzero runtime/control IDs')
+        raise ValueError(
+            'BodyCmd requires version 3 or EXTERNAL version 4/5 and nonzero runtime/control IDs')
+    if command.protocol_version != BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION and (
+            command.left_ankle is not None
+            or command.right_ankle is not None
+            or command.waist is not None):
+        raise ValueError('BodyCmd v3/v4 cannot carry ankle or waist AB/PR payloads')
     joints = create_body_cmd(builder, command.joints)
+    left_type, left_off = _build_parallel_payload(builder, command.left_ankle)
+    right_type, right_off = _build_parallel_payload(builder, command.right_ankle)
+    waist_type, waist_off = _build_parallel_payload(builder, command.waist)
     previous = builder.forceDefaults
     try:
         module.BodyCmdStart(builder)
@@ -412,6 +452,19 @@ def _fill_body_cmd(
         module.BodyCmdAddRootQuat(builder, CreateRootQuatWxyz(builder, *quat))
         module.BodyCmdAddRuntimeId(builder, command.runtime_id)
         module.BodyCmdAddControlId(builder, command.control_id)
+        if command.layout_fingerprint:
+            add_fp = getattr(module, 'BodyCmdAddLayoutFingerprint', None)
+            if callable(add_fp):
+                add_fp(builder, command.layout_fingerprint)
+        if left_type != AnkleFootCmdPayload.NONE:
+            module.BodyCmdAddLeftAnkleType(builder, left_type)
+            module.BodyCmdAddLeftAnkle(builder, left_off)
+        if right_type != AnkleFootCmdPayload.NONE:
+            module.BodyCmdAddRightAnkleType(builder, right_type)
+            module.BodyCmdAddRightAnkle(builder, right_off)
+        if waist_type != AnkleFootCmdPayload.NONE:
+            module.BodyCmdAddWaistType(builder, waist_type)
+            module.BodyCmdAddWaist(builder, waist_off)
         return module.BodyCmdEnd(builder)
     finally:
         builder.ForceDefaults(previous)

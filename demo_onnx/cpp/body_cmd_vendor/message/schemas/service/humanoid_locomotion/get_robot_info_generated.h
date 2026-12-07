@@ -13,9 +13,9 @@ static_assert(FLATBUFFERS_VERSION_MAJOR == 25 &&
               FLATBUFFERS_VERSION_REVISION == 19,
              "Non-compatible flatbuffers version included");
 
+#include "robot_info_generated.h"
 #include "status_generated.h"
 #include "aorta_base_generated.h"
-#include "robot_info_generated.h"
 
 namespace aorta {
 namespace services {

@@ -13,9 +13,9 @@ static_assert(FLATBUFFERS_VERSION_MAJOR == 25 &&
               FLATBUFFERS_VERSION_REVISION == 19,
              "Non-compatible flatbuffers version included");
 
-#include "aorta_base_generated.h"
 #include "body_common_generated.h"
 #include "humanoid_common_generated.h"
+#include "aorta_base_generated.h"
 
 namespace lowlevel {
 
@@ -25,6 +25,9 @@ struct BodyImuState;
 
 struct BodyImuSample;
 struct BodyImuSampleBuilder;
+
+struct AnkleDualSpaceState;
+struct AnkleDualSpaceStateBuilder;
 
 struct BodyState;
 struct BodyStateBuilder;
@@ -185,6 +188,86 @@ inline const char *EnumNameJointError(JointError e) {
     case JointError_UNKNOWN: return "UNKNOWN";
     default: return "";
   }
+}
+
+/// Requested per-foot ankle control space reported in BodyState.ankles.
+enum AnkleRequestedMode : uint8_t {
+  AnkleRequestedMode_AB = 0,
+  AnkleRequestedMode_PR = 1,
+  AnkleRequestedMode_MIN = AnkleRequestedMode_AB,
+  AnkleRequestedMode_MAX = AnkleRequestedMode_PR
+};
+
+inline const AnkleRequestedMode (&EnumValuesAnkleRequestedMode())[2] {
+  static const AnkleRequestedMode values[] = {
+    AnkleRequestedMode_AB,
+    AnkleRequestedMode_PR
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesAnkleRequestedMode() {
+  static const char * const names[3] = {
+    "AB",
+    "PR",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameAnkleRequestedMode(AnkleRequestedMode e) {
+  if (::flatbuffers::IsOutRange(e, AnkleRequestedMode_AB, AnkleRequestedMode_PR)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesAnkleRequestedMode()[index];
+}
+
+/// Effective per-foot ankle control state reported in BodyState.ankles.
+enum AnkleControlState : uint8_t {
+  AnkleControlState_MOTOR_PD = 0,
+  AnkleControlState_VIRTUAL_PD = 1,
+  AnkleControlState_FALLBACK_NO_STATE = 2,
+  AnkleControlState_FALLBACK_STALE_STATE = 3,
+  AnkleControlState_FALLBACK_INVALID_STATE = 4,
+  AnkleControlState_RECOVERING_HYSTERESIS = 5,
+  AnkleControlState_BLENDING_TO_PR = 6,
+  AnkleControlState_BLENDING_TO_AB = 7,
+  AnkleControlState_MIN = AnkleControlState_MOTOR_PD,
+  AnkleControlState_MAX = AnkleControlState_BLENDING_TO_AB
+};
+
+inline const AnkleControlState (&EnumValuesAnkleControlState())[8] {
+  static const AnkleControlState values[] = {
+    AnkleControlState_MOTOR_PD,
+    AnkleControlState_VIRTUAL_PD,
+    AnkleControlState_FALLBACK_NO_STATE,
+    AnkleControlState_FALLBACK_STALE_STATE,
+    AnkleControlState_FALLBACK_INVALID_STATE,
+    AnkleControlState_RECOVERING_HYSTERESIS,
+    AnkleControlState_BLENDING_TO_PR,
+    AnkleControlState_BLENDING_TO_AB
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesAnkleControlState() {
+  static const char * const names[9] = {
+    "MOTOR_PD",
+    "VIRTUAL_PD",
+    "FALLBACK_NO_STATE",
+    "FALLBACK_STALE_STATE",
+    "FALLBACK_INVALID_STATE",
+    "RECOVERING_HYSTERESIS",
+    "BLENDING_TO_PR",
+    "BLENDING_TO_AB",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameAnkleControlState(AnkleControlState e) {
+  if (::flatbuffers::IsOutRange(e, AnkleControlState_MOTOR_PD, AnkleControlState_BLENDING_TO_AB)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesAnkleControlState()[index];
 }
 
 FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(8) BodyJointState FLATBUFFERS_FINAL_CLASS {
@@ -399,6 +482,584 @@ inline ::flatbuffers::Offset<BodyImuSample> CreateBodyImuSample(
   return builder_.Finish();
 }
 
+/// Dual-space (AB motor + PR task) per-foot ankle feedback and applied command state.
+/// Ordered LEFT (index 0) then RIGHT (index 1) in BodyState.ankles.
+struct AnkleDualSpaceState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef AnkleDualSpaceStateBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_THETA_A = 4,
+    VT_THETA_B = 6,
+    VT_DTHETA_A = 8,
+    VT_DTHETA_B = 10,
+    VT_TAU_A = 12,
+    VT_TAU_B = 14,
+    VT_TAU_A_VALID = 16,
+    VT_TAU_B_VALID = 18,
+    VT_AB_TIMESTAMP_US = 20,
+    VT_AB_VALID = 22,
+    VT_AB_FRESH = 24,
+    VT_PITCH_Q = 26,
+    VT_ROLL_Q = 28,
+    VT_PITCH_DQ = 30,
+    VT_ROLL_DQ = 32,
+    VT_PITCH_TAU = 34,
+    VT_ROLL_TAU = 36,
+    VT_TAU_PR_VALID = 38,
+    VT_PR_TIMESTAMP_US = 40,
+    VT_PR_VALID = 42,
+    VT_PR_FRESH = 44,
+    VT_REQUESTED_MODE = 46,
+    VT_EFFECTIVE_STATE = 48,
+    VT_U_DES_A = 50,
+    VT_U_DES_B = 52,
+    VT_DU_DES_A = 54,
+    VT_DU_DES_B = 56,
+    VT_KP_SENT_A = 58,
+    VT_KP_SENT_B = 60,
+    VT_KD_SENT_A = 62,
+    VT_KD_SENT_B = 64,
+    VT_TAU_FF_SENT_A = 66,
+    VT_TAU_FF_SENT_B = 68,
+    VT_RECONSTRUCTED_CMD_TAU_A = 70,
+    VT_RECONSTRUCTED_CMD_TAU_B = 72,
+    VT_RECONSTRUCTED_CMD_TAU_VALID = 74,
+    VT_Q_OOB = 76,
+    VT_VELOCITY_GUARDED = 78,
+    VT_TORQUE_STOP_GUARDED = 80,
+    VT_RESIDUAL_SATURATED = 82,
+    VT_FEEDFORWARD_SATURATED = 84,
+    VT_TOTAL_TAU_CLAMPED = 86,
+    VT_HANDOVER_CONTINUITY_UNAVAILABLE = 88,
+    VT_HANDOVER_TRUNCATED = 90,
+    VT_EXECUTION_FAULT = 92,
+    VT_APPLIED_SESSION_ID = 94,
+    VT_APPLIED_SEQUENCE = 96,
+    VT_TS_FIRST_OUTPUT_US = 98,
+    VT_APPLIED_KEY_VALID = 100,
+    VT_ASSOCIATION_SOURCE_TYPE = 102,
+    VT_DPITCH_EXEC = 104,
+    VT_DROLL_EXEC = 106,
+    VT_HANDOVER_TORQUE_DELTA_A = 108,
+    VT_HANDOVER_TORQUE_DELTA_B = 110
+  };
+  float theta_a() const {
+    return GetField<float>(VT_THETA_A, 0.0f);
+  }
+  float theta_b() const {
+    return GetField<float>(VT_THETA_B, 0.0f);
+  }
+  float dtheta_a() const {
+    return GetField<float>(VT_DTHETA_A, 0.0f);
+  }
+  float dtheta_b() const {
+    return GetField<float>(VT_DTHETA_B, 0.0f);
+  }
+  float tau_a() const {
+    return GetField<float>(VT_TAU_A, 0.0f);
+  }
+  float tau_b() const {
+    return GetField<float>(VT_TAU_B, 0.0f);
+  }
+  bool tau_a_valid() const {
+    return GetField<uint8_t>(VT_TAU_A_VALID, 0) != 0;
+  }
+  bool tau_b_valid() const {
+    return GetField<uint8_t>(VT_TAU_B_VALID, 0) != 0;
+  }
+  uint64_t ab_timestamp_us() const {
+    return GetField<uint64_t>(VT_AB_TIMESTAMP_US, 0);
+  }
+  bool ab_valid() const {
+    return GetField<uint8_t>(VT_AB_VALID, 0) != 0;
+  }
+  bool ab_fresh() const {
+    return GetField<uint8_t>(VT_AB_FRESH, 0) != 0;
+  }
+  float pitch_q() const {
+    return GetField<float>(VT_PITCH_Q, 0.0f);
+  }
+  float roll_q() const {
+    return GetField<float>(VT_ROLL_Q, 0.0f);
+  }
+  float pitch_dq() const {
+    return GetField<float>(VT_PITCH_DQ, 0.0f);
+  }
+  float roll_dq() const {
+    return GetField<float>(VT_ROLL_DQ, 0.0f);
+  }
+  float pitch_tau() const {
+    return GetField<float>(VT_PITCH_TAU, 0.0f);
+  }
+  float roll_tau() const {
+    return GetField<float>(VT_ROLL_TAU, 0.0f);
+  }
+  bool tau_pr_valid() const {
+    return GetField<uint8_t>(VT_TAU_PR_VALID, 0) != 0;
+  }
+  uint64_t pr_timestamp_us() const {
+    return GetField<uint64_t>(VT_PR_TIMESTAMP_US, 0);
+  }
+  bool pr_valid() const {
+    return GetField<uint8_t>(VT_PR_VALID, 0) != 0;
+  }
+  bool pr_fresh() const {
+    return GetField<uint8_t>(VT_PR_FRESH, 0) != 0;
+  }
+  lowlevel::AnkleRequestedMode requested_mode() const {
+    return static_cast<lowlevel::AnkleRequestedMode>(GetField<uint8_t>(VT_REQUESTED_MODE, 0));
+  }
+  lowlevel::AnkleControlState effective_state() const {
+    return static_cast<lowlevel::AnkleControlState>(GetField<uint8_t>(VT_EFFECTIVE_STATE, 0));
+  }
+  float u_des_a() const {
+    return GetField<float>(VT_U_DES_A, 0.0f);
+  }
+  float u_des_b() const {
+    return GetField<float>(VT_U_DES_B, 0.0f);
+  }
+  float du_des_a() const {
+    return GetField<float>(VT_DU_DES_A, 0.0f);
+  }
+  float du_des_b() const {
+    return GetField<float>(VT_DU_DES_B, 0.0f);
+  }
+  float kp_sent_a() const {
+    return GetField<float>(VT_KP_SENT_A, 0.0f);
+  }
+  float kp_sent_b() const {
+    return GetField<float>(VT_KP_SENT_B, 0.0f);
+  }
+  float kd_sent_a() const {
+    return GetField<float>(VT_KD_SENT_A, 0.0f);
+  }
+  float kd_sent_b() const {
+    return GetField<float>(VT_KD_SENT_B, 0.0f);
+  }
+  float tau_ff_sent_a() const {
+    return GetField<float>(VT_TAU_FF_SENT_A, 0.0f);
+  }
+  float tau_ff_sent_b() const {
+    return GetField<float>(VT_TAU_FF_SENT_B, 0.0f);
+  }
+  float reconstructed_cmd_tau_a() const {
+    return GetField<float>(VT_RECONSTRUCTED_CMD_TAU_A, 0.0f);
+  }
+  float reconstructed_cmd_tau_b() const {
+    return GetField<float>(VT_RECONSTRUCTED_CMD_TAU_B, 0.0f);
+  }
+  bool reconstructed_cmd_tau_valid() const {
+    return GetField<uint8_t>(VT_RECONSTRUCTED_CMD_TAU_VALID, 0) != 0;
+  }
+  bool q_oob() const {
+    return GetField<uint8_t>(VT_Q_OOB, 0) != 0;
+  }
+  bool velocity_guarded() const {
+    return GetField<uint8_t>(VT_VELOCITY_GUARDED, 0) != 0;
+  }
+  bool torque_stop_guarded() const {
+    return GetField<uint8_t>(VT_TORQUE_STOP_GUARDED, 0) != 0;
+  }
+  bool residual_saturated() const {
+    return GetField<uint8_t>(VT_RESIDUAL_SATURATED, 0) != 0;
+  }
+  bool feedforward_saturated() const {
+    return GetField<uint8_t>(VT_FEEDFORWARD_SATURATED, 0) != 0;
+  }
+  bool total_tau_clamped() const {
+    return GetField<uint8_t>(VT_TOTAL_TAU_CLAMPED, 0) != 0;
+  }
+  bool handover_continuity_unavailable() const {
+    return GetField<uint8_t>(VT_HANDOVER_CONTINUITY_UNAVAILABLE, 0) != 0;
+  }
+  bool handover_truncated() const {
+    return GetField<uint8_t>(VT_HANDOVER_TRUNCATED, 0) != 0;
+  }
+  bool execution_fault() const {
+    return GetField<uint8_t>(VT_EXECUTION_FAULT, 0) != 0;
+  }
+  uint64_t applied_session_id() const {
+    return GetField<uint64_t>(VT_APPLIED_SESSION_ID, 0);
+  }
+  uint64_t applied_sequence() const {
+    return GetField<uint64_t>(VT_APPLIED_SEQUENCE, 0);
+  }
+  uint64_t ts_first_output_us() const {
+    return GetField<uint64_t>(VT_TS_FIRST_OUTPUT_US, 0);
+  }
+  bool applied_key_valid() const {
+    return GetField<uint8_t>(VT_APPLIED_KEY_VALID, 0) != 0;
+  }
+  uint8_t association_source_type() const {
+    return GetField<uint8_t>(VT_ASSOCIATION_SOURCE_TYPE, 0);
+  }
+  /// PR velocity reference used by this foot (rad/s). Online torque control uses
+  /// the request while the latest sample is valid, regardless of age. Position
+  /// control reports the projected reference. AB, reset and zero-output paths report zero.
+  double dpitch_exec() const {
+    return GetField<double>(VT_DPITCH_EXEC, 0.0);
+  }
+  double droll_exec() const {
+    return GetField<double>(VT_DROLL_EXEC, 0.0);
+  }
+  /// Sent minus requested handover entry torque (N m), zero outside entry.
+  double handover_torque_delta_a() const {
+    return GetField<double>(VT_HANDOVER_TORQUE_DELTA_A, 0.0);
+  }
+  double handover_torque_delta_b() const {
+    return GetField<double>(VT_HANDOVER_TORQUE_DELTA_B, 0.0);
+  }
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<float>(verifier, VT_THETA_A, 4) &&
+           VerifyField<float>(verifier, VT_THETA_B, 4) &&
+           VerifyField<float>(verifier, VT_DTHETA_A, 4) &&
+           VerifyField<float>(verifier, VT_DTHETA_B, 4) &&
+           VerifyField<float>(verifier, VT_TAU_A, 4) &&
+           VerifyField<float>(verifier, VT_TAU_B, 4) &&
+           VerifyField<uint8_t>(verifier, VT_TAU_A_VALID, 1) &&
+           VerifyField<uint8_t>(verifier, VT_TAU_B_VALID, 1) &&
+           VerifyField<uint64_t>(verifier, VT_AB_TIMESTAMP_US, 8) &&
+           VerifyField<uint8_t>(verifier, VT_AB_VALID, 1) &&
+           VerifyField<uint8_t>(verifier, VT_AB_FRESH, 1) &&
+           VerifyField<float>(verifier, VT_PITCH_Q, 4) &&
+           VerifyField<float>(verifier, VT_ROLL_Q, 4) &&
+           VerifyField<float>(verifier, VT_PITCH_DQ, 4) &&
+           VerifyField<float>(verifier, VT_ROLL_DQ, 4) &&
+           VerifyField<float>(verifier, VT_PITCH_TAU, 4) &&
+           VerifyField<float>(verifier, VT_ROLL_TAU, 4) &&
+           VerifyField<uint8_t>(verifier, VT_TAU_PR_VALID, 1) &&
+           VerifyField<uint64_t>(verifier, VT_PR_TIMESTAMP_US, 8) &&
+           VerifyField<uint8_t>(verifier, VT_PR_VALID, 1) &&
+           VerifyField<uint8_t>(verifier, VT_PR_FRESH, 1) &&
+           VerifyField<uint8_t>(verifier, VT_REQUESTED_MODE, 1) &&
+           VerifyField<uint8_t>(verifier, VT_EFFECTIVE_STATE, 1) &&
+           VerifyField<float>(verifier, VT_U_DES_A, 4) &&
+           VerifyField<float>(verifier, VT_U_DES_B, 4) &&
+           VerifyField<float>(verifier, VT_DU_DES_A, 4) &&
+           VerifyField<float>(verifier, VT_DU_DES_B, 4) &&
+           VerifyField<float>(verifier, VT_KP_SENT_A, 4) &&
+           VerifyField<float>(verifier, VT_KP_SENT_B, 4) &&
+           VerifyField<float>(verifier, VT_KD_SENT_A, 4) &&
+           VerifyField<float>(verifier, VT_KD_SENT_B, 4) &&
+           VerifyField<float>(verifier, VT_TAU_FF_SENT_A, 4) &&
+           VerifyField<float>(verifier, VT_TAU_FF_SENT_B, 4) &&
+           VerifyField<float>(verifier, VT_RECONSTRUCTED_CMD_TAU_A, 4) &&
+           VerifyField<float>(verifier, VT_RECONSTRUCTED_CMD_TAU_B, 4) &&
+           VerifyField<uint8_t>(verifier, VT_RECONSTRUCTED_CMD_TAU_VALID, 1) &&
+           VerifyField<uint8_t>(verifier, VT_Q_OOB, 1) &&
+           VerifyField<uint8_t>(verifier, VT_VELOCITY_GUARDED, 1) &&
+           VerifyField<uint8_t>(verifier, VT_TORQUE_STOP_GUARDED, 1) &&
+           VerifyField<uint8_t>(verifier, VT_RESIDUAL_SATURATED, 1) &&
+           VerifyField<uint8_t>(verifier, VT_FEEDFORWARD_SATURATED, 1) &&
+           VerifyField<uint8_t>(verifier, VT_TOTAL_TAU_CLAMPED, 1) &&
+           VerifyField<uint8_t>(verifier, VT_HANDOVER_CONTINUITY_UNAVAILABLE, 1) &&
+           VerifyField<uint8_t>(verifier, VT_HANDOVER_TRUNCATED, 1) &&
+           VerifyField<uint8_t>(verifier, VT_EXECUTION_FAULT, 1) &&
+           VerifyField<uint64_t>(verifier, VT_APPLIED_SESSION_ID, 8) &&
+           VerifyField<uint64_t>(verifier, VT_APPLIED_SEQUENCE, 8) &&
+           VerifyField<uint64_t>(verifier, VT_TS_FIRST_OUTPUT_US, 8) &&
+           VerifyField<uint8_t>(verifier, VT_APPLIED_KEY_VALID, 1) &&
+           VerifyField<uint8_t>(verifier, VT_ASSOCIATION_SOURCE_TYPE, 1) &&
+           VerifyField<double>(verifier, VT_DPITCH_EXEC, 8) &&
+           VerifyField<double>(verifier, VT_DROLL_EXEC, 8) &&
+           VerifyField<double>(verifier, VT_HANDOVER_TORQUE_DELTA_A, 8) &&
+           VerifyField<double>(verifier, VT_HANDOVER_TORQUE_DELTA_B, 8) &&
+           verifier.EndTable();
+  }
+};
+
+struct AnkleDualSpaceStateBuilder {
+  typedef AnkleDualSpaceState Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_theta_a(float theta_a) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_THETA_A, theta_a, 0.0f);
+  }
+  void add_theta_b(float theta_b) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_THETA_B, theta_b, 0.0f);
+  }
+  void add_dtheta_a(float dtheta_a) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_DTHETA_A, dtheta_a, 0.0f);
+  }
+  void add_dtheta_b(float dtheta_b) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_DTHETA_B, dtheta_b, 0.0f);
+  }
+  void add_tau_a(float tau_a) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_TAU_A, tau_a, 0.0f);
+  }
+  void add_tau_b(float tau_b) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_TAU_B, tau_b, 0.0f);
+  }
+  void add_tau_a_valid(bool tau_a_valid) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TAU_A_VALID, static_cast<uint8_t>(tau_a_valid), 0);
+  }
+  void add_tau_b_valid(bool tau_b_valid) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TAU_B_VALID, static_cast<uint8_t>(tau_b_valid), 0);
+  }
+  void add_ab_timestamp_us(uint64_t ab_timestamp_us) {
+    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_AB_TIMESTAMP_US, ab_timestamp_us, 0);
+  }
+  void add_ab_valid(bool ab_valid) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_AB_VALID, static_cast<uint8_t>(ab_valid), 0);
+  }
+  void add_ab_fresh(bool ab_fresh) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_AB_FRESH, static_cast<uint8_t>(ab_fresh), 0);
+  }
+  void add_pitch_q(float pitch_q) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_PITCH_Q, pitch_q, 0.0f);
+  }
+  void add_roll_q(float roll_q) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_ROLL_Q, roll_q, 0.0f);
+  }
+  void add_pitch_dq(float pitch_dq) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_PITCH_DQ, pitch_dq, 0.0f);
+  }
+  void add_roll_dq(float roll_dq) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_ROLL_DQ, roll_dq, 0.0f);
+  }
+  void add_pitch_tau(float pitch_tau) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_PITCH_TAU, pitch_tau, 0.0f);
+  }
+  void add_roll_tau(float roll_tau) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_ROLL_TAU, roll_tau, 0.0f);
+  }
+  void add_tau_pr_valid(bool tau_pr_valid) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TAU_PR_VALID, static_cast<uint8_t>(tau_pr_valid), 0);
+  }
+  void add_pr_timestamp_us(uint64_t pr_timestamp_us) {
+    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_PR_TIMESTAMP_US, pr_timestamp_us, 0);
+  }
+  void add_pr_valid(bool pr_valid) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_PR_VALID, static_cast<uint8_t>(pr_valid), 0);
+  }
+  void add_pr_fresh(bool pr_fresh) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_PR_FRESH, static_cast<uint8_t>(pr_fresh), 0);
+  }
+  void add_requested_mode(lowlevel::AnkleRequestedMode requested_mode) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_REQUESTED_MODE, static_cast<uint8_t>(requested_mode), 0);
+  }
+  void add_effective_state(lowlevel::AnkleControlState effective_state) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_EFFECTIVE_STATE, static_cast<uint8_t>(effective_state), 0);
+  }
+  void add_u_des_a(float u_des_a) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_U_DES_A, u_des_a, 0.0f);
+  }
+  void add_u_des_b(float u_des_b) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_U_DES_B, u_des_b, 0.0f);
+  }
+  void add_du_des_a(float du_des_a) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_DU_DES_A, du_des_a, 0.0f);
+  }
+  void add_du_des_b(float du_des_b) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_DU_DES_B, du_des_b, 0.0f);
+  }
+  void add_kp_sent_a(float kp_sent_a) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_KP_SENT_A, kp_sent_a, 0.0f);
+  }
+  void add_kp_sent_b(float kp_sent_b) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_KP_SENT_B, kp_sent_b, 0.0f);
+  }
+  void add_kd_sent_a(float kd_sent_a) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_KD_SENT_A, kd_sent_a, 0.0f);
+  }
+  void add_kd_sent_b(float kd_sent_b) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_KD_SENT_B, kd_sent_b, 0.0f);
+  }
+  void add_tau_ff_sent_a(float tau_ff_sent_a) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_TAU_FF_SENT_A, tau_ff_sent_a, 0.0f);
+  }
+  void add_tau_ff_sent_b(float tau_ff_sent_b) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_TAU_FF_SENT_B, tau_ff_sent_b, 0.0f);
+  }
+  void add_reconstructed_cmd_tau_a(float reconstructed_cmd_tau_a) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_RECONSTRUCTED_CMD_TAU_A, reconstructed_cmd_tau_a, 0.0f);
+  }
+  void add_reconstructed_cmd_tau_b(float reconstructed_cmd_tau_b) {
+    fbb_.AddElement<float>(AnkleDualSpaceState::VT_RECONSTRUCTED_CMD_TAU_B, reconstructed_cmd_tau_b, 0.0f);
+  }
+  void add_reconstructed_cmd_tau_valid(bool reconstructed_cmd_tau_valid) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_RECONSTRUCTED_CMD_TAU_VALID, static_cast<uint8_t>(reconstructed_cmd_tau_valid), 0);
+  }
+  void add_q_oob(bool q_oob) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_Q_OOB, static_cast<uint8_t>(q_oob), 0);
+  }
+  void add_velocity_guarded(bool velocity_guarded) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_VELOCITY_GUARDED, static_cast<uint8_t>(velocity_guarded), 0);
+  }
+  void add_torque_stop_guarded(bool torque_stop_guarded) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TORQUE_STOP_GUARDED, static_cast<uint8_t>(torque_stop_guarded), 0);
+  }
+  void add_residual_saturated(bool residual_saturated) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_RESIDUAL_SATURATED, static_cast<uint8_t>(residual_saturated), 0);
+  }
+  void add_feedforward_saturated(bool feedforward_saturated) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_FEEDFORWARD_SATURATED, static_cast<uint8_t>(feedforward_saturated), 0);
+  }
+  void add_total_tau_clamped(bool total_tau_clamped) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TOTAL_TAU_CLAMPED, static_cast<uint8_t>(total_tau_clamped), 0);
+  }
+  void add_handover_continuity_unavailable(bool handover_continuity_unavailable) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_HANDOVER_CONTINUITY_UNAVAILABLE, static_cast<uint8_t>(handover_continuity_unavailable), 0);
+  }
+  void add_handover_truncated(bool handover_truncated) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_HANDOVER_TRUNCATED, static_cast<uint8_t>(handover_truncated), 0);
+  }
+  void add_execution_fault(bool execution_fault) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_EXECUTION_FAULT, static_cast<uint8_t>(execution_fault), 0);
+  }
+  void add_applied_session_id(uint64_t applied_session_id) {
+    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_APPLIED_SESSION_ID, applied_session_id, 0);
+  }
+  void add_applied_sequence(uint64_t applied_sequence) {
+    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_APPLIED_SEQUENCE, applied_sequence, 0);
+  }
+  void add_ts_first_output_us(uint64_t ts_first_output_us) {
+    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_TS_FIRST_OUTPUT_US, ts_first_output_us, 0);
+  }
+  void add_applied_key_valid(bool applied_key_valid) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_APPLIED_KEY_VALID, static_cast<uint8_t>(applied_key_valid), 0);
+  }
+  void add_association_source_type(uint8_t association_source_type) {
+    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_ASSOCIATION_SOURCE_TYPE, association_source_type, 0);
+  }
+  void add_dpitch_exec(double dpitch_exec) {
+    fbb_.AddElement<double>(AnkleDualSpaceState::VT_DPITCH_EXEC, dpitch_exec, 0.0);
+  }
+  void add_droll_exec(double droll_exec) {
+    fbb_.AddElement<double>(AnkleDualSpaceState::VT_DROLL_EXEC, droll_exec, 0.0);
+  }
+  void add_handover_torque_delta_a(double handover_torque_delta_a) {
+    fbb_.AddElement<double>(AnkleDualSpaceState::VT_HANDOVER_TORQUE_DELTA_A, handover_torque_delta_a, 0.0);
+  }
+  void add_handover_torque_delta_b(double handover_torque_delta_b) {
+    fbb_.AddElement<double>(AnkleDualSpaceState::VT_HANDOVER_TORQUE_DELTA_B, handover_torque_delta_b, 0.0);
+  }
+  explicit AnkleDualSpaceStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<AnkleDualSpaceState> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<AnkleDualSpaceState>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<AnkleDualSpaceState> CreateAnkleDualSpaceState(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    float theta_a = 0.0f,
+    float theta_b = 0.0f,
+    float dtheta_a = 0.0f,
+    float dtheta_b = 0.0f,
+    float tau_a = 0.0f,
+    float tau_b = 0.0f,
+    bool tau_a_valid = false,
+    bool tau_b_valid = false,
+    uint64_t ab_timestamp_us = 0,
+    bool ab_valid = false,
+    bool ab_fresh = false,
+    float pitch_q = 0.0f,
+    float roll_q = 0.0f,
+    float pitch_dq = 0.0f,
+    float roll_dq = 0.0f,
+    float pitch_tau = 0.0f,
+    float roll_tau = 0.0f,
+    bool tau_pr_valid = false,
+    uint64_t pr_timestamp_us = 0,
+    bool pr_valid = false,
+    bool pr_fresh = false,
+    lowlevel::AnkleRequestedMode requested_mode = lowlevel::AnkleRequestedMode_AB,
+    lowlevel::AnkleControlState effective_state = lowlevel::AnkleControlState_MOTOR_PD,
+    float u_des_a = 0.0f,
+    float u_des_b = 0.0f,
+    float du_des_a = 0.0f,
+    float du_des_b = 0.0f,
+    float kp_sent_a = 0.0f,
+    float kp_sent_b = 0.0f,
+    float kd_sent_a = 0.0f,
+    float kd_sent_b = 0.0f,
+    float tau_ff_sent_a = 0.0f,
+    float tau_ff_sent_b = 0.0f,
+    float reconstructed_cmd_tau_a = 0.0f,
+    float reconstructed_cmd_tau_b = 0.0f,
+    bool reconstructed_cmd_tau_valid = false,
+    bool q_oob = false,
+    bool velocity_guarded = false,
+    bool torque_stop_guarded = false,
+    bool residual_saturated = false,
+    bool feedforward_saturated = false,
+    bool total_tau_clamped = false,
+    bool handover_continuity_unavailable = false,
+    bool handover_truncated = false,
+    bool execution_fault = false,
+    uint64_t applied_session_id = 0,
+    uint64_t applied_sequence = 0,
+    uint64_t ts_first_output_us = 0,
+    bool applied_key_valid = false,
+    uint8_t association_source_type = 0,
+    double dpitch_exec = 0.0,
+    double droll_exec = 0.0,
+    double handover_torque_delta_a = 0.0,
+    double handover_torque_delta_b = 0.0) {
+  AnkleDualSpaceStateBuilder builder_(_fbb);
+  builder_.add_handover_torque_delta_b(handover_torque_delta_b);
+  builder_.add_handover_torque_delta_a(handover_torque_delta_a);
+  builder_.add_droll_exec(droll_exec);
+  builder_.add_dpitch_exec(dpitch_exec);
+  builder_.add_ts_first_output_us(ts_first_output_us);
+  builder_.add_applied_sequence(applied_sequence);
+  builder_.add_applied_session_id(applied_session_id);
+  builder_.add_pr_timestamp_us(pr_timestamp_us);
+  builder_.add_ab_timestamp_us(ab_timestamp_us);
+  builder_.add_reconstructed_cmd_tau_b(reconstructed_cmd_tau_b);
+  builder_.add_reconstructed_cmd_tau_a(reconstructed_cmd_tau_a);
+  builder_.add_tau_ff_sent_b(tau_ff_sent_b);
+  builder_.add_tau_ff_sent_a(tau_ff_sent_a);
+  builder_.add_kd_sent_b(kd_sent_b);
+  builder_.add_kd_sent_a(kd_sent_a);
+  builder_.add_kp_sent_b(kp_sent_b);
+  builder_.add_kp_sent_a(kp_sent_a);
+  builder_.add_du_des_b(du_des_b);
+  builder_.add_du_des_a(du_des_a);
+  builder_.add_u_des_b(u_des_b);
+  builder_.add_u_des_a(u_des_a);
+  builder_.add_roll_tau(roll_tau);
+  builder_.add_pitch_tau(pitch_tau);
+  builder_.add_roll_dq(roll_dq);
+  builder_.add_pitch_dq(pitch_dq);
+  builder_.add_roll_q(roll_q);
+  builder_.add_pitch_q(pitch_q);
+  builder_.add_tau_b(tau_b);
+  builder_.add_tau_a(tau_a);
+  builder_.add_dtheta_b(dtheta_b);
+  builder_.add_dtheta_a(dtheta_a);
+  builder_.add_theta_b(theta_b);
+  builder_.add_theta_a(theta_a);
+  builder_.add_association_source_type(association_source_type);
+  builder_.add_applied_key_valid(applied_key_valid);
+  builder_.add_execution_fault(execution_fault);
+  builder_.add_handover_truncated(handover_truncated);
+  builder_.add_handover_continuity_unavailable(handover_continuity_unavailable);
+  builder_.add_total_tau_clamped(total_tau_clamped);
+  builder_.add_feedforward_saturated(feedforward_saturated);
+  builder_.add_residual_saturated(residual_saturated);
+  builder_.add_torque_stop_guarded(torque_stop_guarded);
+  builder_.add_velocity_guarded(velocity_guarded);
+  builder_.add_q_oob(q_oob);
+  builder_.add_reconstructed_cmd_tau_valid(reconstructed_cmd_tau_valid);
+  builder_.add_effective_state(effective_state);
+  builder_.add_requested_mode(requested_mode);
+  builder_.add_pr_fresh(pr_fresh);
+  builder_.add_pr_valid(pr_valid);
+  builder_.add_tau_pr_valid(tau_pr_valid);
+  builder_.add_ab_fresh(ab_fresh);
+  builder_.add_ab_valid(ab_valid);
+  builder_.add_tau_b_valid(tau_b_valid);
+  builder_.add_tau_a_valid(tau_a_valid);
+  return builder_.Finish();
+}
+
 struct BodyState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef BodyStateBuilder Builder;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
@@ -418,7 +1079,9 @@ struct BodyState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_RUNTIME_ID = 30,
     VT_TS_CONTROL_US = 32,
     VT_APPLIED_KEY_VALID = 34,
-    VT_ASSOCIATION_SOURCE_TYPE = 36
+    VT_ASSOCIATION_SOURCE_TYPE = 36,
+    VT_ANKLES = 38,
+    VT_WAIST = 40
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
@@ -508,6 +1171,16 @@ struct BodyState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint8_t association_source_type() const {
     return GetField<uint8_t>(VT_ASSOCIATION_SOURCE_TYPE, 0);
   }
+  /// Dual-space (AB + PR) per-foot ankle state, ordered LEFT then RIGHT.
+  /// Empty or omitted when no parallel ankle adapter is configured.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>> *ankles() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>> *>(VT_ANKLES);
+  }
+  /// Dual-space (AB + PR) parallel waist state and applied command receipt;
+  /// omitted when no active parallel waist adapter is configured.
+  const lowlevel::AnkleDualSpaceState *waist() const {
+    return GetPointer<const lowlevel::AnkleDualSpaceState *>(VT_WAIST);
+  }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -532,6 +1205,11 @@ struct BodyState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint64_t>(verifier, VT_TS_CONTROL_US, 8) &&
            VerifyField<uint8_t>(verifier, VT_APPLIED_KEY_VALID, 1) &&
            VerifyField<uint8_t>(verifier, VT_ASSOCIATION_SOURCE_TYPE, 1) &&
+           VerifyOffset(verifier, VT_ANKLES) &&
+           verifier.VerifyVector(ankles()) &&
+           verifier.VerifyVectorOfTables(ankles()) &&
+           VerifyOffset(verifier, VT_WAIST) &&
+           verifier.VerifyTable(waist()) &&
            verifier.EndTable();
   }
 };
@@ -591,6 +1269,12 @@ struct BodyStateBuilder {
   void add_association_source_type(uint8_t association_source_type) {
     fbb_.AddElement<uint8_t>(BodyState::VT_ASSOCIATION_SOURCE_TYPE, association_source_type, 0);
   }
+  void add_ankles(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>>> ankles) {
+    fbb_.AddOffset(BodyState::VT_ANKLES, ankles);
+  }
+  void add_waist(::flatbuffers::Offset<lowlevel::AnkleDualSpaceState> waist) {
+    fbb_.AddOffset(BodyState::VT_WAIST, waist);
+  }
   explicit BodyStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -620,7 +1304,9 @@ inline ::flatbuffers::Offset<BodyState> CreateBodyState(
     uint64_t runtime_id = 0,
     uint64_t ts_control_us = 0,
     bool applied_key_valid = false,
-    uint8_t association_source_type = 0) {
+    uint8_t association_source_type = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>>> ankles = 0,
+    ::flatbuffers::Offset<lowlevel::AnkleDualSpaceState> waist = 0) {
   BodyStateBuilder builder_(_fbb);
   builder_.add_ts_control_us(ts_control_us);
   builder_.add_runtime_id(runtime_id);
@@ -631,6 +1317,8 @@ inline ::flatbuffers::Offset<BodyState> CreateBodyState(
   builder_.add_ts_state_pub_us(ts_state_pub_us);
   builder_.add_ts_state_real_us(ts_state_real_us);
   builder_.add_state_id(state_id);
+  builder_.add_waist(waist);
+  builder_.add_ankles(ankles);
   builder_.add_joints(joints);
   builder_.add_imu_states(imu_states);
   builder_.add_roster_version(roster_version);
@@ -660,9 +1348,12 @@ inline ::flatbuffers::Offset<BodyState> CreateBodyStateDirect(
     uint64_t runtime_id = 0,
     uint64_t ts_control_us = 0,
     bool applied_key_valid = false,
-    uint8_t association_source_type = 0) {
+    uint8_t association_source_type = 0,
+    const std::vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>> *ankles = nullptr,
+    ::flatbuffers::Offset<lowlevel::AnkleDualSpaceState> waist = 0) {
   auto imu_states__ = imu_states ? _fbb.CreateVector<::flatbuffers::Offset<lowlevel::BodyImuSample>>(*imu_states) : 0;
   auto joints__ = joints ? _fbb.CreateVectorOfStructs<lowlevel::BodyJointState>(*joints) : 0;
+  auto ankles__ = ankles ? _fbb.CreateVector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>>(*ankles) : 0;
   return lowlevel::CreateBodyState(
       _fbb,
       aorta_header,
@@ -681,7 +1372,9 @@ inline ::flatbuffers::Offset<BodyState> CreateBodyStateDirect(
       runtime_id,
       ts_control_us,
       applied_key_valid,
-      association_source_type);
+      association_source_type,
+      ankles__,
+      waist);
 }
 
 inline const lowlevel::BodyState *GetBodyState(const void *buf) {

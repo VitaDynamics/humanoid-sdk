@@ -64,6 +64,86 @@ class NativeTraceHooks(unittest.TestCase):
         self.assertEqual(encoded['attempt_id'],returned['attempt_id'])
         self.assertEqual(len(pub.sent),1)
 
+    def test_v5_body_encoder_trace_preserves_parallel_modes_fingerprint_and_gains(self):
+        import body_cmd_schema_meta
+        from locomotion_aorta import (
+            BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            BodyJointCmd,
+            ParallelAbCmd,
+            ParallelAxisCmd,
+            ParallelPrCmd,
+        )
+        pub = Publisher()
+        publisher = NativeBodyPublisher(pub, body_cmd_schema_meta)
+        self.addCleanup(publisher.close)
+        neutral = tuple(BodyJointCmd() for _ in range(31))
+        ankle_ab = ParallelAbCmd(
+            a=ParallelAxisCmd(q=0.1, dq=0.0, kp=20.0, kd=1.0, tau_ff=0.25),
+            b=ParallelAxisCmd(q=-0.1, dq=0.0, kp=20.0, kd=1.0, tau_ff=-0.25),
+        )
+        waist_ab = ParallelAbCmd(
+            a=ParallelAxisCmd(q=0.12, dq=0.0, kp=25.0, kd=1.5, tau_ff=0.5),
+            b=ParallelAxisCmd(q=-0.09, dq=0.0, kp=25.0, kd=1.5, tau_ff=-0.5),
+        )
+        waist_pr = ParallelPrCmd(
+            pitch=ParallelAxisCmd(q=0.05, dq=0.1, kp=80.0, kd=3.0, tau_ff=1.0),
+            roll=ParallelAxisCmd(q=-0.03, dq=-0.1, kp=60.0, kd=2.0, tau_ff=-1.0),
+        )
+        cmd_ab = replace(
+            make_command(1),
+            joints=neutral,
+            protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            layout_fingerprint=0xB5A11E01,
+            left_ankle=ankle_ab,
+            right_ankle=ankle_ab,
+            waist=waist_ab,
+        )
+        cmd_pr = replace(
+            make_command(2),
+            joints=neutral,
+            protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            layout_fingerprint=0xB5A11E01,
+            left_ankle=ankle_ab,
+            right_ankle=ankle_ab,
+            waist=waist_pr,
+        )
+
+        def publish(value):
+            publisher.publish(value, guard=lambda send: send())
+            return value
+
+        with Trace(self.path, compression='raw') as trace:
+            trace.call('body_publish', publish, cmd_ab)
+            trace.call('body_publish', publish, cmd_pr)
+
+        rows, stages = self.read()
+        encoded_rows = [r for r in rows if r['stage'] == stages['body_encode']]
+        returned_rows = [
+            r for r in rows if r['kind'] == Kind.BODY_COMMAND and r['outcome'] == Outcome.OK
+        ]
+        self.assertEqual(len(encoded_rows), 2)
+        self.assertEqual(len(returned_rows), 2)
+        # Wire encode rows: integers = [31, 5, fp, left_type, right_type, waist_type]
+        self.assertEqual(encoded_rows[0]['integers'], [31, 5, 0xB5A11E01, 1, 1, 1])
+        self.assertEqual(encoded_rows[1]['integers'], [31, 5, 0xB5A11E01, 1, 1, 2])
+        # Returned rows splice BodyScope at [2..5] and retain v5 metadata at [6..9]
+        self.assertEqual(returned_rows[0]['integers'][0:2], [31, 5])
+        self.assertEqual(returned_rows[0]['integers'][6:10], [0xB5A11E01, 1, 1, 1])
+        self.assertEqual(returned_rows[1]['integers'][6:10], [0xB5A11E01, 1, 1, 2])
+        # Parallel values start at index 155: left (155..164), right (165..174), waist (175..184)
+        self.assertEqual(len(returned_rows[0]['values']), 185)
+        self.assertEqual(len(encoded_rows[0]['values']), 185)
+        # Requested float64 vs wire float32 preserved on left_ankle.a.q = 0.1
+        self.assertEqual(returned_rows[0]['values'][155], 0.1)
+        self.assertNotEqual(encoded_rows[0]['values'][155], 0.1)
+        # Waist AB vs PR values clearly distinct (indices 175..184)
+        self.assertEqual(returned_rows[0]['values'][175], 0.12)
+        self.assertEqual(returned_rows[0]['values'][178], 25.0)
+        self.assertEqual(returned_rows[1]['values'][175], 0.05)
+        self.assertEqual(returned_rows[1]['values'][178], 80.0)
+        self.assertEqual(returned_rows[1]['values'][183], 60.0)
+        self.assertNotEqual(returned_rows[0]['values'][175:185], returned_rows[1]['values'][175:185])
+
     def test_encode_success_is_not_submit_success(self):
         import body_cmd_schema_meta
         pub=Publisher(); publisher=NativeBodyPublisher(pub,body_cmd_schema_meta)

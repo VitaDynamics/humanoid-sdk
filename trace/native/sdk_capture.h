@@ -298,8 +298,22 @@ public:
           r.stage = f.stage;
           for (size_t i = 0; i < 5; ++i)
             r.ids[i] = ids[i];
-          if (f.kind == 4)
-            BodyScope(r, required, targets, indices);
+          if (f.kind == 4) {
+            // Native v5 body_cmd_encoder appends [layout_fingerprint,
+            // left_type, right_type, waist_type] at integers[2..5]. Splice
+            // BodyScope at [2..5] so the 4 v5 integers stay at [6..9] matching
+            // BodyCommand() and body_command_integers.
+            if (r.n_integers == 6 && r.integers[1] == 5) {
+              const std::array<uint64_t, 4> v5_meta{
+                  r.integers[2], r.integers[3], r.integers[4], r.integers[5]};
+              r.n_integers = 2;
+              BodyScope(r, required, targets, indices);
+              for (uint64_t v : v5_meta)
+                Integer(r, v);
+            } else {
+              BodyScope(r, required, targets, indices);
+            }
+          }
         } else if (f.kind == 4)
           BodyCommand(r, subject, required, targets, indices);
         else if (f.kind == 3)
@@ -681,11 +695,55 @@ private:
     if (py::len(joints) != 31)
       throw py::value_error("Body trace requires 31 slots");
     Integer(r, 31);
-    Integer(r, U(command, "protocol_version"));
+    const uint64_t protocol = U(command, "protocol_version");
+    Integer(r, protocol);
     BodyScope(r, required, targets, indices);
     for (const char *field : {"q", "dq", "tau", "kp", "kd"})
       for (auto joint : joints)
         Number(r, joint.attr(field));
+    if (protocol == 5) {
+      const uint64_t fp = py::hasattr(command, "layout_fingerprint") &&
+                                  !command.attr("layout_fingerprint").is_none()
+                              ? U(command, "layout_fingerprint")
+                              : 0;
+      Integer(r, fp);
+      const char *mechs[] = {"left_ankle", "right_ankle", "waist"};
+      std::array<py::object, 3> payloads;
+      std::array<uint64_t, 3> types{};
+      for (size_t m = 0; m < 3; ++m) {
+        payloads[m] = py::hasattr(command, mechs[m])
+                          ? py::object(command.attr(mechs[m]))
+                          : py::object(py::none());
+        if (payloads[m].is_none()) {
+          types[m] = 0;
+        } else if (py::hasattr(payloads[m], "a") &&
+                   py::hasattr(payloads[m], "b")) {
+          types[m] = 1;
+        } else if (py::hasattr(payloads[m], "pitch") &&
+                   py::hasattr(payloads[m], "roll")) {
+          types[m] = 2;
+        } else {
+          throw py::value_error("unsupported v5 parallel payload in trace");
+        }
+        Integer(r, types[m]);
+      }
+      for (size_t m = 0; m < 3; ++m) {
+        if (types[m] == 0) {
+          for (size_t k = 0; k < 10; ++k)
+            locomotion_trace::Value(r, 0.0, false);
+          continue;
+        }
+        const std::array<py::object, 2> axes =
+            types[m] == 1
+                ? std::array<py::object, 2>{payloads[m].attr("a"),
+                                            payloads[m].attr("b")}
+                : std::array<py::object, 2>{payloads[m].attr("pitch"),
+                                            payloads[m].attr("roll")};
+        for (const auto &ax : axes)
+          for (const char *field : {"q", "dq", "tau_ff", "kp", "kd"})
+            Number(r, ax.attr(field));
+      }
+    }
     for (const char *field : {"ts_client_created_us", "ts_client_send_us",
                               "input_state_ts_real_us"})
       Time(r, U(command, field));

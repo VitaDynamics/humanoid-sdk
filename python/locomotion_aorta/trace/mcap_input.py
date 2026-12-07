@@ -10,7 +10,8 @@ import json
 import zlib
 
 from ..body_types import (
-    BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION, BodyCmdAction,
+    BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+    BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION, AnkleFootCmdPayload, BodyCmdAction,
 )
 from .index import file_identity, uint_text
 
@@ -76,14 +77,18 @@ def _decoder(schema):
         view = root.GetRootAs(raw)
         wire_version = view.ProtocolVersion()
         if (wire_version != version and not
-                (stem == 'body_cmd' and wire_version == BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION)):
+                (stem == 'body_cmd' and wire_version in (
+                    BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+                    BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION))):
             raise ValueError('MCAP protocol version mismatch: ' + schema.name)
-        if (stem == 'body_cmd' and wire_version == BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION
+        if (stem == 'body_cmd' and wire_version in (
+                BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+                BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION)
                 and view.Action() != BodyCmdAction.EXTERNAL):
-            raise ValueError('MCAP BodyCmd version 4 requires EXTERNAL')
+            raise ValueError(f'MCAP BodyCmd version {wire_version} requires EXTERNAL')
         # Finite vector bounds precede DTO construction. Actual SDK validators
         # and native state decoding still run; no second protocol implementation.
-        for name, limit in (('Joints', 31), ('Axes', 32), ('InputObservations', 256), ('ImuStates', 8), ('AxisNames', 32)):
+        for name, limit in (('Joints', 31), ('Ankles', 2), ('Axes', 32), ('InputObservations', 256), ('ImuStates', 8), ('AxisNames', 32)):
             length = getattr(view, name + 'Length', None)
             if length is not None and length() > limit:
                 raise ValueError('MCAP vector outside analysis bound: ' + name)
@@ -101,10 +106,78 @@ def _decoder(schema):
             joints = _body_codec.unpack_body_cmd(view)
             if len(joints) != 31:
                 raise ValueError('BodyCmd requires 31 joints')
+            fp_getter = getattr(view, 'LayoutFingerprint', None)
+            if wire_version == BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION and not callable(fp_getter):
+                raise ValueError('BodyCmd v5 decoder missing LayoutFingerprint binding')
+            layout_fingerprint = int(fp_getter()) if callable(fp_getter) else 0
+            parallel = {}
+            for field_name, prefix in (
+                ('left_ankle', 'LeftAnkle'),
+                ('right_ankle', 'RightAnkle'),
+                ('waist', 'Waist'),
+            ):
+                type_getter = getattr(view, prefix + 'Type', None)
+                table_getter = getattr(view, prefix, None)
+                if not callable(type_getter) or not callable(table_getter):
+                    if wire_version == BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION:
+                        raise ValueError(f'BodyCmd v5 decoder missing {field_name} union binding')
+                    parallel[field_name] = None
+                    continue
+                union_type = int(type_getter())
+                union_tbl = table_getter()
+                if union_type == AnkleFootCmdPayload.NONE:
+                    if union_tbl is not None:
+                        raise ValueError(f'BodyCmd {field_name} has table with NONE union type')
+                    parallel[field_name] = None
+                    continue
+                if wire_version != BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION:
+                    raise ValueError(
+                        f'MCAP BodyCmd version {wire_version} cannot carry {field_name} parallel payload'
+                    )
+                if union_tbl is None:
+                    raise ValueError(f'BodyCmd {field_name} missing table for union type {union_type}')
+                if union_type == AnkleFootCmdPayload.AnkleAbCmd:
+                    from lowlevel.AnkleAbCmd import AnkleAbCmd
+                    ab = AnkleAbCmd()
+                    ab.Init(union_tbl.Bytes, union_tbl.Pos)
+                    a_axis, b_axis = ab.A(), ab.B()
+                    if a_axis is None or b_axis is None:
+                        raise ValueError(f'BodyCmd {field_name} AnkleAbCmd missing axis struct')
+                    parallel[field_name] = dict(
+                        mode='AB',
+                        a=dict(q=float(a_axis.Q()), dq=float(a_axis.Dq()),
+                               kp=float(a_axis.Kp()), kd=float(a_axis.Kd()),
+                               tau_ff=float(a_axis.TauFf())),
+                        b=dict(q=float(b_axis.Q()), dq=float(b_axis.Dq()),
+                               kp=float(b_axis.Kp()), kd=float(b_axis.Kd()),
+                               tau_ff=float(b_axis.TauFf())),
+                    )
+                elif union_type == AnkleFootCmdPayload.AnklePrCmd:
+                    from lowlevel.AnklePrCmd import AnklePrCmd
+                    pr = AnklePrCmd()
+                    pr.Init(union_tbl.Bytes, union_tbl.Pos)
+                    p_axis, r_axis = pr.Pitch(), pr.Roll()
+                    if p_axis is None or r_axis is None:
+                        raise ValueError(f'BodyCmd {field_name} AnklePrCmd missing axis struct')
+                    parallel[field_name] = dict(
+                        mode='PR',
+                        pitch=dict(q=float(p_axis.Q()), dq=float(p_axis.Dq()),
+                                   kp=float(p_axis.Kp()), kd=float(p_axis.Kd()),
+                                   tau_ff=float(p_axis.TauFf())),
+                        roll=dict(q=float(r_axis.Q()), dq=float(r_axis.Dq()),
+                                  kp=float(r_axis.Kp()), kd=float(r_axis.Kd()),
+                                  tau_ff=float(r_axis.TauFf())),
+                    )
+                else:
+                    raise ValueError(f'BodyCmd {field_name} has unsupported union type {union_type}')
             return dict(protocol_version=wire_version, action=view.Action(),
                         runtime_id=view.RuntimeId(), control_id=view.ControlId(),
                         session_id=view.SessionId(), command_sequence=view.Sequence(),
                         ts_client_created_us=view.TsClientCreatedUs(), ts_client_send_us=view.TsClientSendUs(),
+                        layout_fingerprint=layout_fingerprint,
+                        left_ankle=parallel['left_ankle'],
+                        right_ankle=parallel['right_ankle'],
+                        waist=parallel['waist'],
                         joints=[asdict(joint) for joint in joints])
         if stem == 'end_effector_cmd':
             result = asdict(_end_effector_codec.decode_cmd(view))

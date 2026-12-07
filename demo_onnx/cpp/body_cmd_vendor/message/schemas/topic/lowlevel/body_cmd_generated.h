@@ -13,9 +13,9 @@ static_assert(FLATBUFFERS_VERSION_MAJOR == 25 &&
               FLATBUFFERS_VERSION_REVISION == 19,
              "Non-compatible flatbuffers version included");
 
-#include "aorta_base_generated.h"
 #include "body_common_generated.h"
 #include "humanoid_common_generated.h"
+#include "aorta_base_generated.h"
 
 namespace lowlevel {
 
@@ -37,7 +37,14 @@ struct BodyCmd FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_ACTION = 22,
     VT_ROOT_QUAT = 24,
     VT_RUNTIME_ID = 26,
-    VT_CONTROL_ID = 28
+    VT_CONTROL_ID = 28,
+    VT_LAYOUT_FINGERPRINT = 30,
+    VT_LEFT_ANKLE_TYPE = 32,
+    VT_LEFT_ANKLE = 34,
+    VT_RIGHT_ANKLE_TYPE = 36,
+    VT_RIGHT_ANKLE = 38,
+    VT_WAIST_TYPE = 40,
+    VT_WAIST = 42
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
@@ -79,7 +86,7 @@ struct BodyCmd FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint64_t ts_client_send_us() const {
     return GetField<uint64_t>(VT_TS_CLIENT_SEND_US, 0);
   }
-  /// exactly BodyInfo.slot_count per run (31 for this roster); both actions use this payload
+  /// exactly BodyInfo.slot_count per run (ordered per BodyInfo.joint_names); both actions use this payload
   const ::flatbuffers::Vector<const lowlevel::BodyJointCmd *> *joints() const {
     return GetPointer<const ::flatbuffers::Vector<const lowlevel::BodyJointCmd *> *>(VT_JOINTS);
   }
@@ -101,6 +108,62 @@ struct BodyCmd FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint64_t control_id() const {
     return GetField<uint64_t>(VT_CONTROL_ID, 0);
   }
+  /// Expected deterministic 64-bit body layout fingerprint copied from
+  /// BodyInfo.layout_fingerprint for EXTERNAL and TRACKING command frames.
+  /// 0 means missing or unspecified; non-legacy layouts require a nonzero value
+  /// matching the startup-frozen layout to distinguish same-N different-order
+  /// layouts. Downstream ingress enforces validation before updating command
+  /// state; field presence alone does not enforce rejection or authorize output.
+  uint64_t layout_fingerprint() const {
+    return GetField<uint64_t>(VT_LAYOUT_FINGERPRINT, 0);
+  }
+  lowlevel::AnkleFootCmdPayload left_ankle_type() const {
+    return static_cast<lowlevel::AnkleFootCmdPayload>(GetField<uint8_t>(VT_LEFT_ANKLE_TYPE, 0));
+  }
+  /// Per-foot left ankle command for protocol_version 5; id 14 is auto-assigned
+  /// to the hidden left_ankle_type union discriminator. Must be NONE on v3/v4.
+  const void *left_ankle() const {
+    return GetPointer<const void *>(VT_LEFT_ANKLE);
+  }
+  template<typename T> const T *left_ankle_as() const;
+  const lowlevel::AnkleAbCmd *left_ankle_as_AnkleAbCmd() const {
+    return left_ankle_type() == lowlevel::AnkleFootCmdPayload_AnkleAbCmd ? static_cast<const lowlevel::AnkleAbCmd *>(left_ankle()) : nullptr;
+  }
+  const lowlevel::AnklePrCmd *left_ankle_as_AnklePrCmd() const {
+    return left_ankle_type() == lowlevel::AnkleFootCmdPayload_AnklePrCmd ? static_cast<const lowlevel::AnklePrCmd *>(left_ankle()) : nullptr;
+  }
+  lowlevel::AnkleFootCmdPayload right_ankle_type() const {
+    return static_cast<lowlevel::AnkleFootCmdPayload>(GetField<uint8_t>(VT_RIGHT_ANKLE_TYPE, 0));
+  }
+  /// Per-foot right ankle command for protocol_version 5; id 16 is auto-assigned
+  /// to the hidden right_ankle_type union discriminator. Must be NONE on v3/v4.
+  const void *right_ankle() const {
+    return GetPointer<const void *>(VT_RIGHT_ANKLE);
+  }
+  template<typename T> const T *right_ankle_as() const;
+  const lowlevel::AnkleAbCmd *right_ankle_as_AnkleAbCmd() const {
+    return right_ankle_type() == lowlevel::AnkleFootCmdPayload_AnkleAbCmd ? static_cast<const lowlevel::AnkleAbCmd *>(right_ankle()) : nullptr;
+  }
+  const lowlevel::AnklePrCmd *right_ankle_as_AnklePrCmd() const {
+    return right_ankle_type() == lowlevel::AnkleFootCmdPayload_AnklePrCmd ? static_cast<const lowlevel::AnklePrCmd *>(right_ankle()) : nullptr;
+  }
+  lowlevel::AnkleFootCmdPayload waist_type() const {
+    return static_cast<lowlevel::AnkleFootCmdPayload>(GetField<uint8_t>(VT_WAIST_TYPE, 0));
+  }
+  /// Named-axis parallel waist command for protocol_version 5 when waist AB/PR
+  /// is enabled (id 18 is auto-assigned to the hidden waist_type union
+  /// discriminator). Must be NONE on v3/v4, on robots without an active
+  /// parallel waist, or on ankle-only v5 configurations.
+  const void *waist() const {
+    return GetPointer<const void *>(VT_WAIST);
+  }
+  template<typename T> const T *waist_as() const;
+  const lowlevel::AnkleAbCmd *waist_as_AnkleAbCmd() const {
+    return waist_type() == lowlevel::AnkleFootCmdPayload_AnkleAbCmd ? static_cast<const lowlevel::AnkleAbCmd *>(waist()) : nullptr;
+  }
+  const lowlevel::AnklePrCmd *waist_as_AnklePrCmd() const {
+    return waist_type() == lowlevel::AnkleFootCmdPayload_AnklePrCmd ? static_cast<const lowlevel::AnklePrCmd *>(waist()) : nullptr;
+  }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -119,9 +182,43 @@ struct BodyCmd FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<lowlevel::RootQuatWxyz>(verifier, VT_ROOT_QUAT, 4) &&
            VerifyField<uint64_t>(verifier, VT_RUNTIME_ID, 8) &&
            VerifyField<uint64_t>(verifier, VT_CONTROL_ID, 8) &&
+           VerifyField<uint64_t>(verifier, VT_LAYOUT_FINGERPRINT, 8) &&
+           VerifyField<uint8_t>(verifier, VT_LEFT_ANKLE_TYPE, 1) &&
+           VerifyOffset(verifier, VT_LEFT_ANKLE) &&
+           VerifyAnkleFootCmdPayload(verifier, left_ankle(), left_ankle_type()) &&
+           VerifyField<uint8_t>(verifier, VT_RIGHT_ANKLE_TYPE, 1) &&
+           VerifyOffset(verifier, VT_RIGHT_ANKLE) &&
+           VerifyAnkleFootCmdPayload(verifier, right_ankle(), right_ankle_type()) &&
+           VerifyField<uint8_t>(verifier, VT_WAIST_TYPE, 1) &&
+           VerifyOffset(verifier, VT_WAIST) &&
+           VerifyAnkleFootCmdPayload(verifier, waist(), waist_type()) &&
            verifier.EndTable();
   }
 };
+
+template<> inline const lowlevel::AnkleAbCmd *BodyCmd::left_ankle_as<lowlevel::AnkleAbCmd>() const {
+  return left_ankle_as_AnkleAbCmd();
+}
+
+template<> inline const lowlevel::AnklePrCmd *BodyCmd::left_ankle_as<lowlevel::AnklePrCmd>() const {
+  return left_ankle_as_AnklePrCmd();
+}
+
+template<> inline const lowlevel::AnkleAbCmd *BodyCmd::right_ankle_as<lowlevel::AnkleAbCmd>() const {
+  return right_ankle_as_AnkleAbCmd();
+}
+
+template<> inline const lowlevel::AnklePrCmd *BodyCmd::right_ankle_as<lowlevel::AnklePrCmd>() const {
+  return right_ankle_as_AnklePrCmd();
+}
+
+template<> inline const lowlevel::AnkleAbCmd *BodyCmd::waist_as<lowlevel::AnkleAbCmd>() const {
+  return waist_as_AnkleAbCmd();
+}
+
+template<> inline const lowlevel::AnklePrCmd *BodyCmd::waist_as<lowlevel::AnklePrCmd>() const {
+  return waist_as_AnklePrCmd();
+}
 
 struct BodyCmdBuilder {
   typedef BodyCmd Table;
@@ -166,6 +263,27 @@ struct BodyCmdBuilder {
   void add_control_id(uint64_t control_id) {
     fbb_.AddElement<uint64_t>(BodyCmd::VT_CONTROL_ID, control_id, 0);
   }
+  void add_layout_fingerprint(uint64_t layout_fingerprint) {
+    fbb_.AddElement<uint64_t>(BodyCmd::VT_LAYOUT_FINGERPRINT, layout_fingerprint, 0);
+  }
+  void add_left_ankle_type(lowlevel::AnkleFootCmdPayload left_ankle_type) {
+    fbb_.AddElement<uint8_t>(BodyCmd::VT_LEFT_ANKLE_TYPE, static_cast<uint8_t>(left_ankle_type), 0);
+  }
+  void add_left_ankle(::flatbuffers::Offset<void> left_ankle) {
+    fbb_.AddOffset(BodyCmd::VT_LEFT_ANKLE, left_ankle);
+  }
+  void add_right_ankle_type(lowlevel::AnkleFootCmdPayload right_ankle_type) {
+    fbb_.AddElement<uint8_t>(BodyCmd::VT_RIGHT_ANKLE_TYPE, static_cast<uint8_t>(right_ankle_type), 0);
+  }
+  void add_right_ankle(::flatbuffers::Offset<void> right_ankle) {
+    fbb_.AddOffset(BodyCmd::VT_RIGHT_ANKLE, right_ankle);
+  }
+  void add_waist_type(lowlevel::AnkleFootCmdPayload waist_type) {
+    fbb_.AddElement<uint8_t>(BodyCmd::VT_WAIST_TYPE, static_cast<uint8_t>(waist_type), 0);
+  }
+  void add_waist(::flatbuffers::Offset<void> waist) {
+    fbb_.AddOffset(BodyCmd::VT_WAIST, waist);
+  }
   explicit BodyCmdBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -191,8 +309,16 @@ inline ::flatbuffers::Offset<BodyCmd> CreateBodyCmd(
     lowlevel::BodyCmdAction action = lowlevel::BodyCmdAction_EXTERNAL,
     const lowlevel::RootQuatWxyz *root_quat = nullptr,
     uint64_t runtime_id = 0,
-    uint64_t control_id = 0) {
+    uint64_t control_id = 0,
+    uint64_t layout_fingerprint = 0,
+    lowlevel::AnkleFootCmdPayload left_ankle_type = lowlevel::AnkleFootCmdPayload_NONE,
+    ::flatbuffers::Offset<void> left_ankle = 0,
+    lowlevel::AnkleFootCmdPayload right_ankle_type = lowlevel::AnkleFootCmdPayload_NONE,
+    ::flatbuffers::Offset<void> right_ankle = 0,
+    lowlevel::AnkleFootCmdPayload waist_type = lowlevel::AnkleFootCmdPayload_NONE,
+    ::flatbuffers::Offset<void> waist = 0) {
   BodyCmdBuilder builder_(_fbb);
+  builder_.add_layout_fingerprint(layout_fingerprint);
   builder_.add_control_id(control_id);
   builder_.add_runtime_id(runtime_id);
   builder_.add_ts_client_send_us(ts_client_send_us);
@@ -201,10 +327,16 @@ inline ::flatbuffers::Offset<BodyCmd> CreateBodyCmd(
   builder_.add_input_state_id(input_state_id);
   builder_.add_sequence(sequence);
   builder_.add_session_id(session_id);
+  builder_.add_waist(waist);
+  builder_.add_right_ankle(right_ankle);
+  builder_.add_left_ankle(left_ankle);
   builder_.add_root_quat(root_quat);
   builder_.add_joints(joints);
   builder_.add_protocol_version(protocol_version);
   builder_.add_aorta_header(aorta_header);
+  builder_.add_waist_type(waist_type);
+  builder_.add_right_ankle_type(right_ankle_type);
+  builder_.add_left_ankle_type(left_ankle_type);
   builder_.add_action(action);
   return builder_.Finish();
 }
@@ -223,7 +355,14 @@ inline ::flatbuffers::Offset<BodyCmd> CreateBodyCmdDirect(
     lowlevel::BodyCmdAction action = lowlevel::BodyCmdAction_EXTERNAL,
     const lowlevel::RootQuatWxyz *root_quat = nullptr,
     uint64_t runtime_id = 0,
-    uint64_t control_id = 0) {
+    uint64_t control_id = 0,
+    uint64_t layout_fingerprint = 0,
+    lowlevel::AnkleFootCmdPayload left_ankle_type = lowlevel::AnkleFootCmdPayload_NONE,
+    ::flatbuffers::Offset<void> left_ankle = 0,
+    lowlevel::AnkleFootCmdPayload right_ankle_type = lowlevel::AnkleFootCmdPayload_NONE,
+    ::flatbuffers::Offset<void> right_ankle = 0,
+    lowlevel::AnkleFootCmdPayload waist_type = lowlevel::AnkleFootCmdPayload_NONE,
+    ::flatbuffers::Offset<void> waist = 0) {
   auto joints__ = joints ? _fbb.CreateVectorOfStructs<lowlevel::BodyJointCmd>(*joints) : 0;
   return lowlevel::CreateBodyCmd(
       _fbb,
@@ -239,7 +378,14 @@ inline ::flatbuffers::Offset<BodyCmd> CreateBodyCmdDirect(
       action,
       root_quat,
       runtime_id,
-      control_id);
+      control_id,
+      layout_fingerprint,
+      left_ankle_type,
+      left_ankle,
+      right_ankle_type,
+      right_ankle,
+      waist_type,
+      waist);
 }
 
 inline const lowlevel::BodyCmd *GetBodyCmd(const void *buf) {

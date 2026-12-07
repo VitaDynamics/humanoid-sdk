@@ -30,8 +30,8 @@
   "dependency_release_tag": "deps-aorta-g7649a87ebb03-schema-g35ce9eb82d5b",
   "aorta_abi_version": 13,
   "schema_sha256": {
-    "body_cmd": "de52ffa81239439af1edee5d426d206fd8ca6870999eca5ea220bdf18df8abcb",
-    "body_state": "a075e96c07eb2167be7f1d03600764fd49afbbae8326041c128108b90f710626",
+    "body_cmd": "13b81d3ef1fc022a6eec003f66ad2130704feec1b60b8c88163574139bd2efdf",
+    "body_state": "602268996a452a8fbc39580aa32f0206819d32236c181b728ed7ede65026fa26",
     "control_ack": "62c55098ecc90644da9781c0d1877b84c41d69b354d0c56570484b0908caab8b",
     "control_request": "27cc08ee7991c0886aeeaee8c33d51d5c0340ec6507343a4aa5e64c10935c777",
     "control_status": "1c92e68e0a9e27c566c71917eead5e11331103415f3c3d469a7729282831835f",
@@ -40,11 +40,11 @@
     "end_effector_set_touch": "601b24664a53504f415ceaa86eb67759f3695af03d194cfdd59816cf03004c0f",
     "end_effector_state": "9fa8fccc64698b59806c5961007582fda187ccba916d1d28324828a97beee366",
     "end_effector_touch": "0078dcd78ec93b81a0d69b64894e137a188459c9933b8058276a80fbfd063acf",
-    "get_robot_info": "324d7a8c31ca14b05f15ff620a3751ef28a62802d17fd321c73d56cd46c2a5a7",
+    "get_robot_info": "51a2ac6d4379bc46c389168f38e73654042c869f2ab5a2e17998b0f6a9799204",
     "humanoid_low_state": "327a9db17f299ebcdcc2cf249d358dd3f69fe32b7af6a80c10ba4ac0da631f24",
     "joy": "7a94e11f6a4cfd10e881ee126b99813421161513a67ba195bac03f54d2652e66",
     "low_cmd": "b048ce7f06a560a671565deca3480dd68fc6f16ee60d6c65e99b7dbce8857485",
-    "robot_info": "5a564e37e3d44acc3b15b929eac79dc1213cea4fd9cc247ef0857f6b05de8277"
+    "robot_info": "675ae5c14cebe32e27981955339090f9170e817f17658b518fe16de3a976e32b"
   },
   "humanoid_msgs_version": "0.0.0+g35ce9eb82d5b",
   "control_request_version": 4,
@@ -71,8 +71,8 @@
     "schema_native_provenance_sha256": "fbfa161ca738027708ffa9509fd6524c185584c60423a82740e29a1aa21b5f5c",
     "requirements_sha256": "a5634b9cbacac6da5ddcf78e586716f0d18d3f665caf2553b5fca2ace1a5d495",
     "all_23_bfbs_sha256": {
-      "body_cmd": "de52ffa81239439af1edee5d426d206fd8ca6870999eca5ea220bdf18df8abcb",
-      "body_state": "a075e96c07eb2167be7f1d03600764fd49afbbae8326041c128108b90f710626",
+      "body_cmd": "13b81d3ef1fc022a6eec003f66ad2130704feec1b60b8c88163574139bd2efdf",
+      "body_state": "602268996a452a8fbc39580aa32f0206819d32236c181b728ed7ede65026fa26",
       "control_ack": "62c55098ecc90644da9781c0d1877b84c41d69b354d0c56570484b0908caab8b",
       "control_request": "27cc08ee7991c0886aeeaee8c33d51d5c0340ec6507343a4aa5e64c10935c777",
       "control_status": "1c92e68e0a9e27c566c71917eead5e11331103415f3c3d469a7729282831835f",
@@ -81,7 +81,7 @@
       "end_effector_set_touch": "601b24664a53504f415ceaa86eb67759f3695af03d194cfdd59816cf03004c0f",
       "end_effector_state": "9fa8fccc64698b59806c5961007582fda187ccba916d1d28324828a97beee366",
       "end_effector_touch": "0078dcd78ec93b81a0d69b64894e137a188459c9933b8058276a80fbfd063acf",
-      "get_robot_info": "324d7a8c31ca14b05f15ff620a3751ef28a62802d17fd321c73d56cd46c2a5a7",
+      "get_robot_info": "51a2ac6d4379bc46c389168f38e73654042c869f2ab5a2e17998b0f6a9799204",
       "gripper_cmd": "8cb945b15d3f2f34d02dbb4db3ff471560ad59be9afd634c1e2d74ba3d683fda",
       "gripper_info": "116c2c227a99868c8080e0366079cf60395841c23e7eaa310fc3fe7d4f0b5564",
       "gripper_state": "1c3ca1edaa3cffd1f8bba417f329eb3ce92280a0f38fa4d384ecbd80389f3497",
@@ -93,7 +93,7 @@
       "humanoid_low_state": "327a9db17f299ebcdcc2cf249d358dd3f69fe32b7af6a80c10ba4ac0da631f24",
       "joy": "7a94e11f6a4cfd10e881ee126b99813421161513a67ba195bac03f54d2652e66",
       "low_cmd": "b048ce7f06a560a671565deca3480dd68fc6f16ee60d6c65e99b7dbce8857485",
-      "robot_info": "5a564e37e3d44acc3b15b929eac79dc1213cea4fd9cc247ef0857f6b05de8277"
+      "robot_info": "675ae5c14cebe32e27981955339090f9170e817f17658b518fe16de3a976e32b"
     }
   },
   "trace_wheel_urls": {

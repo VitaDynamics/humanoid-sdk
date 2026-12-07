@@ -121,6 +121,98 @@ class NativeBodyCmdTest(unittest.TestCase):
                 self.assertEqual((decoded.Q(), decoded.Dq(), decoded.Tau(), decoded.Kp(), decoded.Kd()),
                                  (joint.q, joint.dq, joint.tau, joint.kp, joint.kd))
 
+    def test_v5_per_foot_ankle_and_waist_native_encode_and_encode_with_header(self):
+        from locomotion_aorta import (
+            BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            BodyCmdAction,
+            ParallelAbCmd,
+            ParallelAxisCmd,
+            ParallelPrCmd,
+        )
+        from locomotion_aorta.body_types import AnkleFootCmdPayload
+        from lowlevel.AnkleAbCmd import AnkleAbCmd
+        from lowlevel.AnklePrCmd import AnklePrCmd
+        from lowlevel.BodyCmd import BodyCmd as WireBodyCmd
+
+        self.assertEqual(BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION, 5)
+        self.assertEqual(native.BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION, 5)
+
+        left_ab = ParallelAbCmd(
+            a=ParallelAxisCmd(q=0.11, dq=-0.2, kp=25.0, kd=1.25, tau_ff=0.5),
+            b=ParallelAxisCmd(q=-0.13, dq=0.3, kp=22.0, kd=1.5, tau_ff=-0.5),
+        )
+        right_pr = ParallelPrCmd(
+            pitch=ParallelAxisCmd(q=0.07, dq=0.05, kp=65.0, kd=2.25, tau_ff=1.0),
+            roll=ParallelAxisCmd(q=-0.04, dq=-0.05, kp=35.0, kd=1.75, tau_ff=-0.75),
+        )
+        waist_cases = (
+            ParallelAbCmd(
+                a=ParallelAxisCmd(q=0.15, dq=0.0, kp=20.0, kd=1.0, tau_ff=0.25),
+                b=ParallelAxisCmd(q=-0.12, dq=0.0, kp=20.0, kd=1.0, tau_ff=-0.25),
+            ),
+            ParallelPrCmd(
+                pitch=ParallelAxisCmd(q=0.05, dq=0.1, kp=80.0, kd=3.0, tau_ff=1.5),
+                roll=ParallelAxisCmd(q=-0.03, dq=-0.1, kp=50.0, kd=2.0, tau_ff=-1.0),
+            ),
+        )
+        pub = Publisher(include_node=True, node_name='v5-native-node')
+        ctx = native.HeaderContext(pub.native_header_binding())
+        self.addCleanup(ctx.close)
+        for waist_cmd in waist_cases:
+            cmd = dataclasses.replace(
+                make_command(),
+                protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+                layout_fingerprint=0xB5A11E0012345678,
+                left_ankle=left_ab,
+                right_ankle=right_pr,
+                waist=waist_cmd,
+            )
+            # Direct native.encode must match Python oracle byte-for-byte.
+            self.assertBytes(cmd, stamp=987654, node='v5-native-node', sequence=3)
+            # Production encode_with_header path must fit pre-sized HeaderContext capacity.
+            seq_before = pub._sequence
+            rc, payload, timing = native.encode_with_header(cmd, ctx, True)
+            self.assertEqual(rc, 0)
+            self.assertEqual(timing['encode_buffer_allocations'], 1)
+            self.assertEqual(payload, oracle(cmd, pub.stamp, pub._node_name, seq_before))
+            wire = WireBodyCmd.GetRootAs(payload)
+            self.assertEqual(wire.ProtocolVersion(), 5)
+            self.assertEqual(wire.LayoutFingerprint(), 0xB5A11E0012345678)
+            self.assertEqual(wire.LeftAnkleType(), AnkleFootCmdPayload.AnkleAbCmd)
+            l_ab = AnkleAbCmd()
+            l_ab.Init(wire.LeftAnkle().Bytes, wire.LeftAnkle().Pos)
+            self.assertAlmostEqual(l_ab.A().Q(), 0.11, places=6)
+            self.assertAlmostEqual(l_ab.B().TauFf(), -0.5, places=6)
+            self.assertEqual(wire.RightAnkleType(), AnkleFootCmdPayload.AnklePrCmd)
+            r_pr = AnklePrCmd()
+            r_pr.Init(wire.RightAnkle().Bytes, wire.RightAnkle().Pos)
+            self.assertAlmostEqual(r_pr.Pitch().Kp(), 65.0, places=6)
+            self.assertAlmostEqual(r_pr.Roll().Q(), -0.04, places=6)
+            if isinstance(waist_cmd, ParallelAbCmd):
+                self.assertEqual(wire.WaistType(), AnkleFootCmdPayload.AnkleAbCmd)
+                w_ab = AnkleAbCmd()
+                w_ab.Init(wire.Waist().Bytes, wire.Waist().Pos)
+                self.assertAlmostEqual(w_ab.A().Q(), 0.15, places=6)
+                self.assertAlmostEqual(w_ab.B().Q(), -0.12, places=6)
+            else:
+                self.assertEqual(wire.WaistType(), AnkleFootCmdPayload.AnklePrCmd)
+                w_pr = AnklePrCmd()
+                w_pr.Init(wire.Waist().Bytes, wire.Waist().Pos)
+                self.assertAlmostEqual(w_pr.Pitch().Kp(), 80.0, places=6)
+                self.assertAlmostEqual(w_pr.Roll().TauFf(), -1.0, places=6)
+
+        # Non-EXTERNAL v5 and v3/v4 with parallel unions must reject in both encoders.
+        for bad in (
+            dataclasses.replace(make_command(), protocol_version=5, action=BodyCmdAction.HUMANOID_TRACKING),
+            dataclasses.replace(make_command(), protocol_version=3, waist=waist_cases[0]),
+            dataclasses.replace(make_command(), protocol_version=4, left_ankle=left_ab),
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    native.encode(bad, 0, None, 0)
+                with self.assertRaises(ValueError):
+                    oracle(bad)
+
     def test_motor_theta_v4_is_external_only(self):
         from locomotion_aorta import BodyCmdAction
         for action in (BodyCmdAction.HUMANOID_TRACKING, BodyCmdAction.UNKNOWN):
@@ -135,8 +227,8 @@ class NativeBodyCmdTest(unittest.TestCase):
         class IntSubclass(int):
             pass
 
-        for version in (True, False, IntSubclass(3), IntSubclass(4), 3.0, 4.0,
-                        '3', None, -1, 0, 2, 5, 2**32, 2**32 + 3,
+        for version in (True, False, IntSubclass(3), IntSubclass(4), IntSubclass(5),
+                        3.0, 4.0, 5.0, '3', None, -1, 0, 2, 6, 2**32, 2**32 + 3,
                         2**63, 2**128, -(2**128)):
             command = dataclasses.replace(make_command(), protocol_version=version)
             for encode in (lambda cmd: native.encode(cmd, 0, None, 0), oracle):

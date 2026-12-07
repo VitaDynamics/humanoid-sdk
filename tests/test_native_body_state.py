@@ -97,6 +97,136 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
         data, _ = make_state()
         self.compare(data)
 
+    def test_native_decodes_ankles_and_waist_dual_space_matching_python_oracle(self):
+        from locomotion_aorta import AnkleControlState, AnkleRequestedMode
+        from locomotion_aorta._body_codec import decode_body_state as public_decode_body_state
+        builder = flatbuffers.Builder(1024)
+        dual_mod = module('AnkleDualSpaceState')
+
+        def build_dual(*, theta_a, theta_b, pitch_q, roll_q, mode, state_enum,
+                       seq, session, clamped, fault, dpitch_exec, delta_a):
+            dual_mod.AnkleDualSpaceStateStart(builder)
+            dual_mod.AnkleDualSpaceStateAddThetaA(builder, theta_a)
+            dual_mod.AnkleDualSpaceStateAddThetaB(builder, theta_b)
+            dual_mod.AnkleDualSpaceStateAddDthetaA(builder, 0.125)
+            dual_mod.AnkleDualSpaceStateAddDthetaB(builder, -0.25)
+            dual_mod.AnkleDualSpaceStateAddTauA(builder, 4.5)
+            dual_mod.AnkleDualSpaceStateAddTauB(builder, -3.5)
+            dual_mod.AnkleDualSpaceStateAddTauAValid(builder, True)
+            dual_mod.AnkleDualSpaceStateAddTauBValid(builder, True)
+            dual_mod.AnkleDualSpaceStateAddAbTimestampUs(builder, 100_001)
+            dual_mod.AnkleDualSpaceStateAddAbValid(builder, True)
+            dual_mod.AnkleDualSpaceStateAddAbFresh(builder, True)
+            dual_mod.AnkleDualSpaceStateAddPitchQ(builder, pitch_q)
+            dual_mod.AnkleDualSpaceStateAddRollQ(builder, roll_q)
+            dual_mod.AnkleDualSpaceStateAddPitchDq(builder, 0.05)
+            dual_mod.AnkleDualSpaceStateAddRollDq(builder, -0.05)
+            dual_mod.AnkleDualSpaceStateAddPitchTau(builder, 2.25)
+            dual_mod.AnkleDualSpaceStateAddRollTau(builder, -1.75)
+            dual_mod.AnkleDualSpaceStateAddTauPrValid(builder, True)
+            dual_mod.AnkleDualSpaceStateAddPrTimestampUs(builder, 100_002)
+            dual_mod.AnkleDualSpaceStateAddPrValid(builder, True)
+            dual_mod.AnkleDualSpaceStateAddPrFresh(builder, True)
+            dual_mod.AnkleDualSpaceStateAddRequestedMode(builder, mode)
+            dual_mod.AnkleDualSpaceStateAddEffectiveState(builder, state_enum)
+            dual_mod.AnkleDualSpaceStateAddUDesA(builder, theta_a + 0.01)
+            dual_mod.AnkleDualSpaceStateAddUDesB(builder, theta_b - 0.01)
+            dual_mod.AnkleDualSpaceStateAddKpSentA(builder, 20.0)
+            dual_mod.AnkleDualSpaceStateAddKpSentB(builder, 20.0)
+            dual_mod.AnkleDualSpaceStateAddKdSentA(builder, 1.0)
+            dual_mod.AnkleDualSpaceStateAddKdSentB(builder, 1.0)
+            dual_mod.AnkleDualSpaceStateAddTauFfSentA(builder, 1.5)
+            dual_mod.AnkleDualSpaceStateAddTauFfSentB(builder, -1.5)
+            dual_mod.AnkleDualSpaceStateAddReconstructedCmdTauA(builder, 5.0)
+            dual_mod.AnkleDualSpaceStateAddReconstructedCmdTauB(builder, -5.0)
+            dual_mod.AnkleDualSpaceStateAddReconstructedCmdTauValid(builder, True)
+            dual_mod.AnkleDualSpaceStateAddTotalTauClamped(builder, clamped)
+            dual_mod.AnkleDualSpaceStateAddExecutionFault(builder, fault)
+            dual_mod.AnkleDualSpaceStateAddAppliedSessionId(builder, session)
+            dual_mod.AnkleDualSpaceStateAddAppliedSequence(builder, seq)
+            dual_mod.AnkleDualSpaceStateAddTsFirstOutputUs(builder, 100_010)
+            dual_mod.AnkleDualSpaceStateAddAppliedKeyValid(builder, True)
+            dual_mod.AnkleDualSpaceStateAddAssociationSourceType(builder, 2)
+            dual_mod.AnkleDualSpaceStateAddDpitchExec(builder, dpitch_exec)
+            dual_mod.AnkleDualSpaceStateAddDrollExec(builder, -dpitch_exec)
+            dual_mod.AnkleDualSpaceStateAddHandoverTorqueDeltaA(builder, delta_a)
+            dual_mod.AnkleDualSpaceStateAddHandoverTorqueDeltaB(builder, -delta_a)
+            return dual_mod.AnkleDualSpaceStateEnd(builder)
+
+        left = build_dual(theta_a=0.1, theta_b=-0.1, pitch_q=0.05, roll_q=0.02,
+                          mode=AnkleRequestedMode.AB, state_enum=AnkleControlState.MOTOR_PD,
+                          seq=77, session=901, clamped=False, fault=False,
+                          dpitch_exec=0.0, delta_a=0.125)
+        right = build_dual(theta_a=-0.15, theta_b=0.15, pitch_q=-0.04, roll_q=0.03,
+                           mode=AnkleRequestedMode.PR, state_enum=AnkleControlState.VIRTUAL_PD,
+                           seq=77, session=901, clamped=False, fault=False,
+                           dpitch_exec=0.25, delta_a=0.25)
+        waist = build_dual(theta_a=0.2, theta_b=-0.18, pitch_q=0.08, roll_q=-0.06,
+                           mode=AnkleRequestedMode.PR, state_enum=AnkleControlState.VIRTUAL_PD,
+                           seq=77, session=901, clamped=True, fault=False,
+                           dpitch_exec=0.375, delta_a=-0.5)
+        bs = module('BodyState')
+        bs.BodyStateStartAnklesVector(builder, 2)
+        builder.PrependUOffsetTRelative(right)
+        builder.PrependUOffsetTRelative(left)
+        ankles_vec = builder.EndVector()
+        bs.BodyStateStartJointsVector(builder, 31)
+        for _ in range(31):
+            module('BodyJointState').CreateBodyJointState(builder, 1, 2, 3, 0.0, 0.0, 0.0, 0)
+        joints_vec = builder.EndVector()
+        bs.BodyStateStart(builder)
+        bs.BodyStateAddProtocolVersion(builder, 3)
+        bs.BodyStateAddRuntimeId(builder, 11)
+        bs.BodyStateAddStateId(builder, 555)
+        bs.BodyStateAddJoints(builder, joints_vec)
+        bs.BodyStateAddAnkles(builder, ankles_vec)
+        bs.BodyStateAddWaist(builder, waist)
+        builder.Finish(bs.BodyStateEnd(builder))
+        buf = bytes(builder.Output())
+
+        actual = self.compare(buf)
+        self.assertEqual(len(actual.ankles), 2)
+        self.assertIsNotNone(actual.waist)
+        self.assertEqual(actual.ankles[0].applied_sequence, 77)
+        self.assertEqual(actual.ankles[1].requested_mode, AnkleRequestedMode.PR)
+        self.assertTrue(actual.waist.total_tau_clamped)
+        self.assertEqual(actual.waist.applied_session_id, 901)
+        self.assertAlmostEqual(actual.waist.dpitch_exec, 0.375)
+        # Public decode_body_state() must also return the exact same ankles + waist.
+        public = public_decode_body_state(module('BodyState').BodyState.GetRootAs(buf))
+        self.same(actual, public)
+
+    def test_ankles_vector_rejects_lengths_other_than_zero_or_two(self):
+        dual_mod = module('AnkleDualSpaceState')
+        bs = module('BodyState')
+        for count in (1, 3, 5):
+            with self.subTest(ankles_count=count):
+                builder = flatbuffers.Builder(512)
+                entries = []
+                for _ in range(count):
+                    dual_mod.AnkleDualSpaceStateStart(builder)
+                    entries.append(dual_mod.AnkleDualSpaceStateEnd(builder))
+                bs.BodyStateStartAnklesVector(builder, count)
+                for entry in reversed(entries):
+                    builder.PrependUOffsetTRelative(entry)
+                ankles_vec = builder.EndVector()
+                bs.BodyStateStartJointsVector(builder, 31)
+                for _ in range(31):
+                    module('BodyJointState').CreateBodyJointState(builder, 1, 2, 3, 0.0, 0.0, 0.0, 0)
+                joints_vec = builder.EndVector()
+                bs.BodyStateStart(builder)
+                bs.BodyStateAddProtocolVersion(builder, 3)
+                bs.BodyStateAddRuntimeId(builder, 11)
+                bs.BodyStateAddJoints(builder, joints_vec)
+                bs.BodyStateAddAnkles(builder, ankles_vec)
+                builder.Finish(bs.BodyStateEnd(builder))
+                raw = bytes(builder.Output())
+                view = bs.BodyState.GetRootAs(raw)
+                with self.assertRaisesRegex(ValueError, 'empty or have exactly 2'):
+                    _decode_body_state_python(view)
+                with self.assertRaisesRegex(ValueError, 'empty or have exactly 2'):
+                    decode_body_state_native(view)
+
     def test_seeded_random_golden_256_full_uint_unknown_nan_and_clocks(self):
         for seed in range(256):
             with self.subTest(seed=seed): self.compare(state_buffer(seed))

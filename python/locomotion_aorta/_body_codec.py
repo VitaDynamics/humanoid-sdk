@@ -7,6 +7,7 @@ from .body_types import (
     BODY_SLOTS, BODY_STATE_PROTOCOL_VERSION, BodyJointState, BodyImuState, BodyImuSample,
     BodyState, BodyJointCmd, BodyJointCapability, BodyMotorIdentity, BodyInfo,
     EndEffectorCapability, RobotInfo, GetRobotInfoResponse, ServiceStatus,
+    ParallelCapability, ParallelDualSpaceState,
 )
 
 # BodyCmd3 and BodyState3 retain the same 31-slot joint struct strides.
@@ -94,6 +95,24 @@ def _text(value: bytes | str | None) -> str:
     return value.decode('utf-8') if isinstance(value, bytes) else value or ''
 
 
+def _decode_parallel_capability(view: Any) -> ParallelCapability:
+    kwargs = {}
+    for f in fields(ParallelCapability):
+        getter = getattr(view, _getter(f.name), None)
+        if callable(getter):
+            kwargs[f.name] = getter()
+    return ParallelCapability(**kwargs)
+
+
+def _decode_parallel_dual_space_state(view: Any) -> ParallelDualSpaceState:
+    kwargs = {}
+    for f in fields(ParallelDualSpaceState):
+        getter = getattr(view, _getter(f.name), None)
+        if callable(getter):
+            kwargs[f.name] = getter()
+    return ParallelDualSpaceState(**kwargs)
+
+
 def _decode_body_state_python(view: Any) -> BodyState:
     """Private reference for the native decoder's golden tests, not a fallback."""
     # Check the existing BODY revision before interpreting a fixed-stride struct.
@@ -111,8 +130,20 @@ def _decode_body_state_python(view: Any) -> BodyState:
     runtime = view.RuntimeId()
     if runtime == 0:
         raise ValueError("BodyState requires nonzero runtime_id")
+    ankles_len = getattr(view, 'AnklesLength', None)
+    ankles_count = ankles_len() if callable(ankles_len) else 0
+    if ankles_count not in (0, 2):
+        raise ValueError('BodyState ankles vector must be empty or have exactly 2 entries')
+    ankles = (
+        tuple(_decode_parallel_dual_space_state(view.Ankles(i)) for i in range(ankles_count))
+        if ankles_count > 0 else ()
+    )
+    waist_getter = getattr(view, 'Waist', None)
+    waist_view = waist_getter() if callable(waist_getter) else None
+    waist = None if waist_view is None else _decode_parallel_dual_space_state(waist_view)
     return _dto(view, BodyState, joints=unpack_body_joints(view),
-                imu_states=tuple(imus), runtime_id=runtime)
+                imu_states=tuple(imus), runtime_id=runtime,
+                ankles=ankles, waist=waist)
 
 
 def decode_body_state(view: Any) -> BodyState:
@@ -122,8 +153,10 @@ def decode_body_state(view: Any) -> BodyState:
 
 def _same_body_description(left: BodyInfo, right: BodyInfo) -> bool:
     # Cold discovery only: invalid ranges may carry NaN, not a new description.
-    if (left.roster_version, left.slot_count, left.joint_names, left.motor_identities) != (
-            right.roster_version, right.slot_count, right.joint_names, right.motor_identities):
+    if (left.roster_version, left.slot_count, left.joint_names, left.motor_identities,
+            left.layout_fingerprint, left.ankle_capabilities, left.waist_capability) != (
+            right.roster_version, right.slot_count, right.joint_names, right.motor_identities,
+            right.layout_fingerprint, right.ankle_capabilities, right.waist_capability):
         return False
     if len(left.joints) != len(right.joints):
         return False
@@ -149,13 +182,29 @@ def decode_robot_info(view: Any) -> RobotInfo:
                 body.JointNamesLength() != BODY_SLOTS or
                 body.MotorIdentitiesLength() != BODY_SLOTS):
             raise ValueError('BodyInfo vectors require exactly 31 entries')
-    body_info = None if body is None else _dto(
-        body, BodyInfo,
-        joint_names=tuple(_text(body.JointNames(i)) for i in range(body.JointNamesLength())),
-        joints=tuple(_dto(body.Joints(i), BodyJointCapability) for i in range(body.JointsLength())),
-        motor_identities=tuple(_dto(body.MotorIdentities(i), BodyMotorIdentity,
-                                   bus=_text(body.MotorIdentities(i).Bus()))
-                               for i in range(body.MotorIdentitiesLength())))
+    if body is None:
+        body_info = None
+    else:
+        fp_getter = getattr(body, 'LayoutFingerprint', None)
+        layout_fp = int(fp_getter()) if callable(fp_getter) else 0
+        ankles_len = getattr(body, 'AnkleCapabilitiesLength', None)
+        ankle_caps = (
+            tuple(_decode_parallel_capability(body.AnkleCapabilities(i)) for i in range(ankles_len()))
+            if callable(ankles_len) and ankles_len() > 0 else ()
+        )
+        waist_getter = getattr(body, 'WaistCapability', None)
+        waist_view = waist_getter() if callable(waist_getter) else None
+        waist_cap = None if waist_view is None else _decode_parallel_capability(waist_view)
+        body_info = _dto(
+            body, BodyInfo,
+            joint_names=tuple(_text(body.JointNames(i)) for i in range(body.JointNamesLength())),
+            joints=tuple(_dto(body.Joints(i), BodyJointCapability) for i in range(body.JointsLength())),
+            motor_identities=tuple(_dto(body.MotorIdentities(i), BodyMotorIdentity,
+                                       bus=_text(body.MotorIdentities(i).Bus()))
+                                   for i in range(body.MotorIdentitiesLength())),
+            layout_fingerprint=layout_fp,
+            ankle_capabilities=ankle_caps,
+            waist_capability=waist_cap)
     if view.EndEffectorsLength() != 2:
         raise ValueError('RobotInfo requires LEFT and RIGHT endpoint slots')
     from ._end_effector_codec import decode_info, validate_info

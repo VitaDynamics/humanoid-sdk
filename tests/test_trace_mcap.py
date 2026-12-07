@@ -99,9 +99,10 @@ class TraceMcapTests(unittest.TestCase):
     def test_unknown_body_cmd_version_and_non_external_v4_are_invalid(self):
         original = make_command()
         cases = [(f'version-{version}', replace(original, protocol_version=version),
-                  'protocol version mismatch') for version in (0, 2, 5, 0xffffffff)]
-        cases += [(f'action-{action}', replace(original, protocol_version=4, action=action),
+                  'protocol version mismatch') for version in (0, 2, 6, 0xffffffff)]
+        cases += [(f'action-v{ver}-{action}', replace(original, protocol_version=ver, action=action),
                    'requires EXTERNAL')
+                  for ver in (4, 5)
                   for action in (BodyCmdAction.HUMANOID_TRACKING, BodyCmdAction.UNKNOWN)]
         for name, command, reason in cases:
             with self.subTest(name=name):
@@ -118,6 +119,82 @@ class TraceMcapTests(unittest.TestCase):
                 self.assertTrue(integrity['sources'][0]['complete'])
                 event = json.loads((self.root / name / 'mcap-events.jsonl').read_text())
                 self.assertIsNone(event['payload'])
+
+    def test_body_cmd_v5_preserves_parallel_unions_and_layout_fingerprint(self):
+        from locomotion_aorta import (
+            BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            ParallelAbCmd,
+            ParallelAxisCmd,
+            ParallelPrCmd,
+        )
+        neutral = tuple(BodyJointCmd() for _ in range(31))
+        ankle_ab = ParallelAbCmd(
+            a=ParallelAxisCmd(q=0.04, dq=0.0, kp=20.0, kd=1.0, tau_ff=0.25),
+            b=ParallelAxisCmd(q=-0.04, dq=0.0, kp=20.0, kd=1.0, tau_ff=-0.25),
+        )
+        right_pr = ParallelPrCmd(
+            pitch=ParallelAxisCmd(q=0.03, dq=0.02, kp=40.0, kd=2.0, tau_ff=0.5),
+            roll=ParallelAxisCmd(q=-0.02, dq=-0.02, kp=15.0, kd=0.5, tau_ff=-0.5),
+        )
+        decoded_waist = []
+        for label, waist_cmd in (
+            ('v5-waist-ab', ParallelAbCmd(
+                a=ParallelAxisCmd(q=0.12, kp=25.0, kd=1.5),
+                b=ParallelAxisCmd(q=-0.09, kp=25.0, kd=1.5),
+            )),
+            ('v5-waist-pr', ParallelPrCmd(
+                pitch=ParallelAxisCmd(q=0.05, kp=80.0, kd=3.0, tau_ff=1.0),
+                roll=ParallelAxisCmd(q=-0.03, kp=60.0, kd=2.0, tau_ff=-1.0),
+            )),
+        ):
+            cmd = replace(
+                make_command(),
+                joints=neutral,
+                protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+                layout_fingerprint=0xB5A11E01,
+                left_ankle=ankle_ab,
+                right_ankle=right_pr,
+                waist=waist_cmd,
+            )
+            payload = encode(cmd)
+            rows, integrity = self.analyze(report_name=label, payload=payload)
+            self.assertEqual(rows[0]['decode_status'], 'DECODED')
+            self.assertTrue(integrity['sources'][0]['complete'])
+            event = json.loads((self.root / label / 'mcap-events.jsonl').read_text())
+            data = event['payload']
+            self.assertEqual(data['protocol_version'], 5)
+            self.assertEqual(data['layout_fingerprint'], 0xB5A11E01)
+            self.assertEqual(data['left_ankle']['mode'], 'AB')
+            self.assertAlmostEqual(data['left_ankle']['a']['q'], 0.04, places=6)
+            self.assertEqual(data['right_ankle']['mode'], 'PR')
+            self.assertAlmostEqual(data['right_ankle']['pitch']['kp'], 40.0, places=6)
+            decoded_waist.append(data['waist'])
+        self.assertEqual(decoded_waist[0]['mode'], 'AB')
+        self.assertAlmostEqual(decoded_waist[0]['a']['q'], 0.12, places=6)
+        self.assertEqual(decoded_waist[1]['mode'], 'PR')
+        self.assertAlmostEqual(decoded_waist[1]['pitch']['kp'], 80.0, places=6)
+        self.assertNotEqual(decoded_waist[0], decoded_waist[1])
+
+        # Non-NONE union on v3 must be rejected as INVALID (never silently dropped).
+        bad_v3 = replace(make_command(), protocol_version=3, waist=ankle_ab)
+        builder = flatbuffers.Builder(256)
+        from locomotion_aorta.transport import _build_parallel_payload
+        from locomotion_aorta._body_codec import create_body_cmd
+        joints_off = create_body_cmd(builder, bad_v3.joints)
+        w_type, w_off = _build_parallel_payload(builder, ankle_ab)
+        bc = module('BodyCmd')
+        bc.BodyCmdStart(builder)
+        bc.BodyCmdAddProtocolVersion(builder, 3)
+        bc.BodyCmdAddAction(builder, BodyCmdAction.EXTERNAL)
+        bc.BodyCmdAddRuntimeId(builder, 11)
+        bc.BodyCmdAddControlId(builder, 13)
+        bc.BodyCmdAddJoints(builder, joints_off)
+        bc.BodyCmdAddWaistType(builder, w_type)
+        bc.BodyCmdAddWaist(builder, w_off)
+        builder.Finish(bc.BodyCmdEnd(builder))
+        rows, _ = self.analyze(report_name='v3-with-waist', payload=bytes(builder.Output()))
+        self.assertEqual(rows[0]['decode_status'], 'INVALID')
+        self.assertIn('cannot carry waist', rows[0]['reason'])
 
     def test_body_state_remains_version3_only(self):
         state, _ = make_state()

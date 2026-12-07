@@ -19,6 +19,14 @@ struct BodyJointCmd;
 
 struct RootQuatWxyz;
 
+struct AnkleAxisCmd;
+
+struct AnkleAbCmd;
+struct AnkleAbCmdBuilder;
+
+struct AnklePrCmd;
+struct AnklePrCmdBuilder;
+
 enum BodyCmdAction : uint8_t {
   BodyCmdAction_HUMANOID_TRACKING = 14,
   BodyCmdAction_EXTERNAL = 18,
@@ -44,6 +52,57 @@ inline const char *EnumNameBodyCmdAction(BodyCmdAction e) {
     default: return "";
   }
 }
+
+/// Per-foot tagged ankle command payload for BodyCmd v5; NONE when omitted.
+enum AnkleFootCmdPayload : uint8_t {
+  AnkleFootCmdPayload_NONE = 0,
+  AnkleFootCmdPayload_AnkleAbCmd = 1,
+  AnkleFootCmdPayload_AnklePrCmd = 2,
+  AnkleFootCmdPayload_MIN = AnkleFootCmdPayload_NONE,
+  AnkleFootCmdPayload_MAX = AnkleFootCmdPayload_AnklePrCmd
+};
+
+inline const AnkleFootCmdPayload (&EnumValuesAnkleFootCmdPayload())[3] {
+  static const AnkleFootCmdPayload values[] = {
+    AnkleFootCmdPayload_NONE,
+    AnkleFootCmdPayload_AnkleAbCmd,
+    AnkleFootCmdPayload_AnklePrCmd
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesAnkleFootCmdPayload() {
+  static const char * const names[4] = {
+    "NONE",
+    "AnkleAbCmd",
+    "AnklePrCmd",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameAnkleFootCmdPayload(AnkleFootCmdPayload e) {
+  if (::flatbuffers::IsOutRange(e, AnkleFootCmdPayload_NONE, AnkleFootCmdPayload_AnklePrCmd)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesAnkleFootCmdPayload()[index];
+}
+
+template<typename T> struct AnkleFootCmdPayloadTraits {
+  static const AnkleFootCmdPayload enum_value = AnkleFootCmdPayload_NONE;
+};
+
+template<> struct AnkleFootCmdPayloadTraits<lowlevel::AnkleAbCmd> {
+  static const AnkleFootCmdPayload enum_value = AnkleFootCmdPayload_AnkleAbCmd;
+};
+
+template<> struct AnkleFootCmdPayloadTraits<lowlevel::AnklePrCmd> {
+  static const AnkleFootCmdPayload enum_value = AnkleFootCmdPayload_AnklePrCmd;
+};
+
+template <bool B = false>
+bool VerifyAnkleFootCmdPayload(::flatbuffers::VerifierTemplate<B> &verifier, const void *obj, AnkleFootCmdPayload type);
+template <bool B = false>
+bool VerifyAnkleFootCmdPayloadVector(::flatbuffers::VerifierTemplate<B> &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<uint8_t> *types);
 
 FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) BodyJointCmd FLATBUFFERS_FINAL_CLASS {
  private:
@@ -120,6 +179,185 @@ FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) RootQuatWxyz FLATBUFFERS_FINAL_CLASS {
   }
 };
 FLATBUFFERS_STRUCT_END(RootQuatWxyz, 16);
+
+/// Five-field per-axis ankle command (rad, rad/s, N*m/rad, N*m/(rad/s), N*m).
+FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) AnkleAxisCmd FLATBUFFERS_FINAL_CLASS {
+ private:
+  float q_;
+  float dq_;
+  float kp_;
+  float kd_;
+  float tau_ff_;
+
+ public:
+  AnkleAxisCmd()
+      : q_(0),
+        dq_(0),
+        kp_(0),
+        kd_(0),
+        tau_ff_(0) {
+  }
+  AnkleAxisCmd(float _q, float _dq, float _kp, float _kd, float _tau_ff)
+      : q_(::flatbuffers::EndianScalar(_q)),
+        dq_(::flatbuffers::EndianScalar(_dq)),
+        kp_(::flatbuffers::EndianScalar(_kp)),
+        kd_(::flatbuffers::EndianScalar(_kd)),
+        tau_ff_(::flatbuffers::EndianScalar(_tau_ff)) {
+  }
+  float q() const {
+    return ::flatbuffers::EndianScalar(q_);
+  }
+  float dq() const {
+    return ::flatbuffers::EndianScalar(dq_);
+  }
+  float kp() const {
+    return ::flatbuffers::EndianScalar(kp_);
+  }
+  float kd() const {
+    return ::flatbuffers::EndianScalar(kd_);
+  }
+  float tau_ff() const {
+    return ::flatbuffers::EndianScalar(tau_ff_);
+  }
+};
+FLATBUFFERS_STRUCT_END(AnkleAxisCmd, 20);
+
+/// Per-foot motor-space (AB) ankle command payload for BodyCmd v5.
+struct AnkleAbCmd FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef AnkleAbCmdBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_A = 4,
+    VT_B = 6
+  };
+  const lowlevel::AnkleAxisCmd *a() const {
+    return GetStruct<const lowlevel::AnkleAxisCmd *>(VT_A);
+  }
+  const lowlevel::AnkleAxisCmd *b() const {
+    return GetStruct<const lowlevel::AnkleAxisCmd *>(VT_B);
+  }
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<lowlevel::AnkleAxisCmd>(verifier, VT_A, 4) &&
+           VerifyField<lowlevel::AnkleAxisCmd>(verifier, VT_B, 4) &&
+           verifier.EndTable();
+  }
+};
+
+struct AnkleAbCmdBuilder {
+  typedef AnkleAbCmd Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_a(const lowlevel::AnkleAxisCmd *a) {
+    fbb_.AddStruct(AnkleAbCmd::VT_A, a);
+  }
+  void add_b(const lowlevel::AnkleAxisCmd *b) {
+    fbb_.AddStruct(AnkleAbCmd::VT_B, b);
+  }
+  explicit AnkleAbCmdBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<AnkleAbCmd> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<AnkleAbCmd>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<AnkleAbCmd> CreateAnkleAbCmd(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const lowlevel::AnkleAxisCmd *a = nullptr,
+    const lowlevel::AnkleAxisCmd *b = nullptr) {
+  AnkleAbCmdBuilder builder_(_fbb);
+  builder_.add_b(b);
+  builder_.add_a(a);
+  return builder_.Finish();
+}
+
+/// Per-foot task-space (PR) ankle command payload for BodyCmd v5.
+struct AnklePrCmd FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef AnklePrCmdBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_PITCH = 4,
+    VT_ROLL = 6
+  };
+  const lowlevel::AnkleAxisCmd *pitch() const {
+    return GetStruct<const lowlevel::AnkleAxisCmd *>(VT_PITCH);
+  }
+  const lowlevel::AnkleAxisCmd *roll() const {
+    return GetStruct<const lowlevel::AnkleAxisCmd *>(VT_ROLL);
+  }
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<lowlevel::AnkleAxisCmd>(verifier, VT_PITCH, 4) &&
+           VerifyField<lowlevel::AnkleAxisCmd>(verifier, VT_ROLL, 4) &&
+           verifier.EndTable();
+  }
+};
+
+struct AnklePrCmdBuilder {
+  typedef AnklePrCmd Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_pitch(const lowlevel::AnkleAxisCmd *pitch) {
+    fbb_.AddStruct(AnklePrCmd::VT_PITCH, pitch);
+  }
+  void add_roll(const lowlevel::AnkleAxisCmd *roll) {
+    fbb_.AddStruct(AnklePrCmd::VT_ROLL, roll);
+  }
+  explicit AnklePrCmdBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<AnklePrCmd> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<AnklePrCmd>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<AnklePrCmd> CreateAnklePrCmd(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const lowlevel::AnkleAxisCmd *pitch = nullptr,
+    const lowlevel::AnkleAxisCmd *roll = nullptr) {
+  AnklePrCmdBuilder builder_(_fbb);
+  builder_.add_roll(roll);
+  builder_.add_pitch(pitch);
+  return builder_.Finish();
+}
+
+template <bool B>
+inline bool VerifyAnkleFootCmdPayload(::flatbuffers::VerifierTemplate<B> &verifier, const void *obj, AnkleFootCmdPayload type) {
+  switch (type) {
+    case AnkleFootCmdPayload_NONE: {
+      return true;
+    }
+    case AnkleFootCmdPayload_AnkleAbCmd: {
+      auto ptr = reinterpret_cast<const lowlevel::AnkleAbCmd *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
+    case AnkleFootCmdPayload_AnklePrCmd: {
+      auto ptr = reinterpret_cast<const lowlevel::AnklePrCmd *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
+    default: return true;
+  }
+}
+
+template <bool B>
+inline bool VerifyAnkleFootCmdPayloadVector(::flatbuffers::VerifierTemplate<B> &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<uint8_t> *types) {
+  if (!values || !types) return !values && !types;
+  if (values->size() != types->size()) return false;
+  for (::flatbuffers::uoffset_t i = 0; i < values->size(); ++i) {
+    if (!VerifyAnkleFootCmdPayload(
+        verifier,  values->Get(i), types->GetEnum<AnkleFootCmdPayload>(i))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 }  // namespace lowlevel
 

@@ -2144,3 +2144,289 @@ class RuntimeIdentityR3Test(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertRegex(str(errors[0]), 'discovery context changed')
         self.assertEqual(controller.get_robot_info(.1).runtime_id, 12)
+
+
+class ParallelWaistAnkleV5ControllerTest(unittest.TestCase):
+    @staticmethod
+    def _bsample_joint_names():
+        names = list(ASAMPLE_BODY_JOINT_NAMES)
+        # B-sample crossed waist slots (13=roll, 14=pitch) and wrist yaw/pitch/roll.
+        names[13] = 'waist_roll_joint'
+        names[14] = 'waist_pitch_joint'
+        names[19:22] = ['left_wrist_yaw_joint', 'left_wrist_pitch_joint', 'left_wrist_roll_joint']
+        names[26:29] = ['right_wrist_yaw_joint', 'right_wrist_pitch_joint', 'right_wrist_roll_joint']
+        return tuple(names)
+
+    @staticmethod
+    def _make_harness(*, joint_names=None, ankle_caps=(), waist_cap=None, layout_fp=0xBEEF0001):
+        reply = robot_info_reply()
+        body = reply.info.body
+        names = joint_names or body.joint_names
+        body = replace(
+            body,
+            joint_names=names,
+            joints=tuple(replace(j, is_mock=False, supported_fields=31, valid_limits=31,
+                                 q_min=-100., q_max=100., dq_min=-100., dq_max=100.,
+                                 tau_min=-100., tau_max=100., kp_min=-100., kp_max=100.,
+                                 kd_min=-100., kd_max=100.)
+                         for j in body.joints),
+            motor_identities=tuple(replace(m, present=True) for m in body.motor_identities),
+            layout_fingerprint=layout_fp,
+            ankle_capabilities=ankle_caps,
+            waist_capability=waist_cap,
+        )
+        reply = replace(reply, runtime_id=11, info=replace(reply.info, body=body))
+        harness = ControllerHarness(info_reply=reply)
+        harness.accept_enter()
+        harness.controller.enter_external(1.0)
+        return harness
+
+    @staticmethod
+    def _body_publishes(harness):
+        return [msg for topic, msg in harness.transport.published if topic == BODY_CMD_TOPIC]
+
+    def test_new_sdk_rejects_waist_against_old_v5_server_with_zero_sends(self):
+        """Old v5 server omits BodyInfo.waist_capability; SDK must fail-fast BEFORE publish."""
+        from locomotion_aorta import (
+            BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            ParallelAxisCmd, ParallelAbCmd, ParallelPrCmd, ParallelCapability,
+        )
+        ankle_cap = ParallelCapability(
+            active=True, supports_ab=True, supports_pr_damping=True, supports_pr_position=True
+        )
+        axis = ParallelAxisCmd(q=0.05, dq=0.0, kp=20.0, kd=1.0, tau_ff=0.0)
+        ankle_ab = ParallelAbCmd(a=axis, b=axis)
+        waist_ab = ParallelAbCmd(a=axis, b=axis)
+        waist_pr = ParallelPrCmd(pitch=axis, roll=axis)
+        ankle_targets = (
+            'left_ankle_pitch_joint', 'left_ankle_roll_joint',
+            'right_ankle_pitch_joint', 'right_ankle_roll_joint',
+        )
+        all_parallel_targets = ankle_targets + ('waist_roll_joint', 'waist_pitch_joint')
+        names = self._bsample_joint_names()
+
+        # Case 1: Old v5 server (waist_capability=None); Case 2: B-sample ankle-only v5 (supports_*=False).
+        for label, waist_cap in (
+            ('old_v5_omitted_waist_capability', None),
+            ('bsample_ankle_only_v5', ParallelCapability(active=True, supports_ab=False,
+                                                         supports_pr_damping=False, supports_pr_position=False)),
+        ):
+            harness = self._make_harness(joint_names=names, ankle_caps=(ankle_cap, ankle_cap), waist_cap=waist_cap)
+            self.addCleanup(harness.controller.close)
+            for waist_payload in (waist_ab, waist_pr):
+                cmd = BodyCmd(
+                    joints=tuple(BodyJointCmd() for _ in range(31)),
+                    protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+                    left_ankle=ankle_ab,
+                    right_ankle=ankle_ab,
+                    waist=waist_payload,
+                )
+                with self.subTest(label=label, mode=type(waist_payload).__name__):
+                    with self.assertRaises(InvalidCommandError):
+                        harness.controller.publish(
+                            cmd,
+                            target_names=all_parallel_targets,
+                            required_fields=0x19,
+                        )
+                    self.assertEqual(len(self._body_publishes(harness)), 0)
+
+            # Ankle-only v5 without waist succeeds cleanly when ankles are explicitly declared.
+            ok_cmd = BodyCmd(
+                joints=tuple(BodyJointCmd() for _ in range(31)),
+                protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+                left_ankle=ankle_ab,
+                right_ankle=ankle_ab,
+                waist=None,
+            )
+            sent = harness.controller.publish(
+                ok_cmd,
+                target_names=ankle_targets,
+                required_fields=0x19,
+            )
+            self.assertEqual(sent.protocol_version, 5)
+            self.assertIsNone(sent.waist)
+            self.assertEqual(len(self._body_publishes(harness)), 1)
+
+    def test_v5_empty_frame_rejected_on_default_bsample_v3_v4_with_zero_sends(self):
+        """Default B-sample v3/v4 publishes 2 ankle_capabilities + waist_capability with supports_*=False; empty v5 must fail locally with 0 sends."""
+        from locomotion_aorta import (
+            BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            ParallelCapability,
+        )
+        disabled = ParallelCapability(
+            active=True, supports_ab=False, supports_pr_damping=False, supports_pr_position=False
+        )
+        names = self._bsample_joint_names()
+        harness = self._make_harness(
+            joint_names=names, ankle_caps=(disabled, disabled), waist_cap=disabled, layout_fp=0xB5A11E
+        )
+        self.addCleanup(harness.controller.close)
+        empty_v5 = BodyCmd(
+            joints=tuple(BodyJointCmd() for _ in range(31)),
+            protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            left_ankle=None,
+            right_ankle=None,
+            waist=None,
+        )
+        with self.assertRaisesRegex(InvalidCommandError, 'not enabled'):
+            harness.controller.publish(
+                empty_v5,
+                target_names=('left_hip_pitch_joint',),
+                required_fields=0x19,
+            )
+        self.assertEqual(len(self._body_publishes(harness)), 0)
+
+    def test_v5_named_parallel_payloads_cannot_bypass_target_names_or_required_fields(self):
+        """Active left_ankle/right_ankle/waist payloads must be covered by target_names, required_fields, and neutral carrier slots."""
+        from locomotion_aorta import (
+            BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            ParallelAxisCmd, ParallelAbCmd, ParallelPrCmd, ParallelCapability,
+        )
+        cap = ParallelCapability(
+            active=True, supports_ab=True, supports_pr_damping=True, supports_pr_position=True
+        )
+        names = self._bsample_joint_names()
+        harness = self._make_harness(
+            joint_names=names, ankle_caps=(cap, cap), waist_cap=cap, layout_fp=0xB5A11E
+        )
+        self.addCleanup(harness.controller.close)
+        axis = ParallelAxisCmd(q=0.05, dq=0.0, kp=20.0, kd=1.0, tau_ff=0.0)
+        ankle_ab = ParallelAbCmd(a=axis, b=axis)
+        waist_pr = ParallelPrCmd(pitch=axis, roll=axis)
+        all_targets = (
+            'left_ankle_pitch_joint', 'left_ankle_roll_joint',
+            'right_ankle_pitch_joint', 'right_ankle_roll_joint',
+            'waist_roll_joint', 'waist_pitch_joint',
+        )
+        cmd = BodyCmd(
+            joints=tuple(BodyJointCmd() for _ in range(31)),
+            protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            left_ankle=ankle_ab, right_ankle=ankle_ab, waist=waist_pr,
+        )
+        # Unrelated target_names must NOT bypass waist/ankle scope.
+        with self.assertRaisesRegex(InvalidCommandError, 'target_names'):
+            harness.controller.publish(cmd, target_names=('left_hip_pitch_joint',), required_fields=0x1f)
+        # Missing waist joints from target_names must reject.
+        with self.assertRaisesRegex(InvalidCommandError, 'waist'):
+            harness.controller.publish(cmd, target_names=all_targets[:4], required_fields=0x1f)
+        # Undeclared kp/kd field (q-only required_fields=0x01) must reject.
+        with self.assertRaisesRegex(InvalidCommandError, 'undeclared parallel field'):
+            harness.controller.publish(cmd, target_names=all_targets, required_fields=0x01)
+        # Undeclared tau_ff when required_fields=0x19 (q|kp|kd) must reject.
+        tau_cmd = replace(
+            cmd,
+            waist=ParallelPrCmd(
+                pitch=ParallelAxisCmd(q=0.05, kp=20.0, kd=1.0, tau_ff=1.5),
+                roll=axis,
+            ),
+        )
+        with self.assertRaisesRegex(InvalidCommandError, 'tau_ff'):
+            harness.controller.publish(tau_cmd, target_names=all_targets, required_fields=0x19)
+        # Non-neutral carrier slot in command.joints must reject.
+        roster = {name: i for i, name in enumerate(names)}
+        dirty_joints = list(cmd.joints)
+        dirty_joints[roster['waist_roll_joint']] = BodyJointCmd(q=0.1, kp=10.0, kd=1.0)
+        with self.assertRaisesRegex(InvalidCommandError, 'carrier slot'):
+            harness.controller.publish(
+                replace(cmd, joints=tuple(dirty_joints)),
+                target_names=all_targets,
+                required_fields=0x19,
+            )
+        self.assertEqual(len(self._body_publishes(harness)), 0)
+
+        # Valid explicit declaration with exact required_fields=0x19 succeeds.
+        sent = harness.controller.publish(cmd, target_names=all_targets, required_fields=0x19)
+        self.assertEqual(sent.waist, waist_pr)
+        self.assertEqual(len(self._body_publishes(harness)), 1)
+
+    def test_bsample_v5_waist_ab_pr_and_wrist_order_by_name(self):
+        from locomotion_aorta import (
+            BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            ParallelAxisCmd, ParallelAbCmd, ParallelPrCmd, ParallelCapability,
+        )
+        ankle_cap = ParallelCapability(
+            active=True, supports_ab=True, supports_pr_damping=True, supports_pr_position=True
+        )
+        waist_cap = ParallelCapability(
+            active=True, supports_ab=True, supports_pr_damping=True, supports_pr_position=True,
+            motor_a_min=-0.9964, motor_a_max=0.8849, motor_b_min=-0.8849, motor_b_max=0.9964,
+            neutral_pitch_col_ss=6.6919, neutral_roll_col_ss=1.1315,
+            joint_torque_enforce_motor_tau_cap=True, pr_box_radially_projected=True,
+        )
+        names = self._bsample_joint_names()
+        harness = self._make_harness(
+            joint_names=names, ankle_caps=(ankle_cap, ankle_cap), waist_cap=waist_cap, layout_fp=0xB5A11E
+        )
+        self.addCleanup(harness.controller.close)
+
+        axis = ParallelAxisCmd(q=0.05, dq=0.0, kp=20.0, kd=1.0, tau_ff=0.0)
+        ankle_ab = ParallelAbCmd(a=axis, b=axis)
+        full_targets = (
+            'left_ankle_pitch_joint', 'left_ankle_roll_joint',
+            'right_ankle_pitch_joint', 'right_ankle_roll_joint',
+            'waist_roll_joint', 'waist_pitch_joint',
+            'left_wrist_yaw_joint',
+        )
+
+        # Missing waist on waist+ankle v5 must fail-fast with zero sends.
+        missing_waist = BodyCmd(
+            joints=tuple(BodyJointCmd() for _ in range(31)),
+            protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+            left_ankle=ankle_ab, right_ankle=ankle_ab, waist=None,
+        )
+        with self.assertRaises(InvalidCommandError):
+            harness.controller.publish(missing_waist, target_names=full_targets, required_fields=0x19)
+        self.assertEqual(len(self._body_publishes(harness)), 0)
+
+        # Name-indexed B-sample wrist target + waist AB and PR switching frame-by-frame.
+        roster = {name: i for i, name in enumerate(harness.controller.body_info.joint_names)}
+        self.assertEqual(roster['left_wrist_yaw_joint'], 19)
+        self.assertEqual(roster['left_wrist_pitch_joint'], 20)
+        self.assertEqual(roster['left_wrist_roll_joint'], 21)
+        joints = [BodyJointCmd() for _ in range(31)]
+        joints[roster['left_wrist_yaw_joint']] = BodyJointCmd(q=0.1, kp=5.0, kd=0.5)
+        for waist_cmd in (
+            ParallelAbCmd(a=ParallelAxisCmd(q=0.1, kp=20.0, kd=1.0), b=ParallelAxisCmd(q=-0.1, kp=20.0, kd=1.0)),
+            ParallelPrCmd(pitch=ParallelAxisCmd(q=0.04, kp=80.0, kd=3.0), roll=ParallelAxisCmd(q=-0.02, kp=60.0, kd=2.0)),
+        ):
+            cmd = BodyCmd(
+                joints=tuple(joints),
+                protocol_version=BODY_CMD_PER_FOOT_AB_PR_PROTOCOL_VERSION,
+                left_ankle=ankle_ab, right_ankle=ankle_ab, waist=waist_cmd,
+            )
+            sent = harness.controller.publish(cmd, target_names=full_targets, required_fields=0x19)
+            self.assertEqual(sent.layout_fingerprint, 0xB5A11E)
+            self.assertEqual(sent.waist, waist_cmd)
+        self.assertEqual(len(self._body_publishes(harness)), 2)
+
+    def test_v4_motor_theta_regression_unaffected_by_waist_capability_discovery(self):
+        """Ensure explicit BodyCmd v4 (3a74751) still works when BodyInfo carries waist_capability."""
+        from locomotion_aorta import (
+            BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+            ParallelAxisCmd, ParallelAbCmd, ParallelCapability,
+        )
+        waist_cap = ParallelCapability(
+            active=True, supports_ab=False, supports_pr_damping=False, supports_pr_position=False,
+            motor_a_min=-0.9964, motor_a_max=0.8849, motor_b_min=-0.8849, motor_b_max=0.9964,
+            joint_torque_enforce_motor_tau_cap=True, pr_box_radially_projected=True,
+        )
+        names = self._bsample_joint_names()
+        harness = self._make_harness(joint_names=names, waist_cap=waist_cap, layout_fp=0x4444)
+        self.addCleanup(harness.controller.close)
+
+        # v4 with no parallel unions succeeds and preserves protocol_version=4.
+        v4_ok = BodyCmd(
+            joints=tuple(BodyJointCmd(q=0.02, kp=10.0, kd=0.5) if i == 0 else BodyJointCmd() for i in range(31)),
+            protocol_version=BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
+        )
+        sent = harness.controller.publish(v4_ok, target_names=(names[0],), required_fields=31)
+        self.assertEqual(sent.protocol_version, 4)
+        self.assertEqual(sent.layout_fingerprint, 0x4444)
+        self.assertEqual(len(self._body_publishes(harness)), 1)
+
+        # v4 carrying a waist payload is rejected locally with no additional send.
+        axis = ParallelAxisCmd(q=0.05, kp=20.0, kd=1.0)
+        v4_bad = replace(v4_ok, waist=ParallelAbCmd(a=axis, b=axis))
+        with self.assertRaises(InvalidCommandError):
+            harness.controller.publish(v4_bad, target_names=(names[0],), required_fields=31)
+        self.assertEqual(len(self._body_publishes(harness)), 1)

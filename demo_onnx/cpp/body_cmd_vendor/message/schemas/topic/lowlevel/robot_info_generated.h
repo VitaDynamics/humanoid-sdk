@@ -13,8 +13,8 @@ static_assert(FLATBUFFERS_VERSION_MAJOR == 25 &&
               FLATBUFFERS_VERSION_REVISION == 19,
              "Non-compatible flatbuffers version included");
 
-#include "aorta_base_generated.h"
 #include "end_effector_info_generated.h"
+#include "aorta_base_generated.h"
 
 namespace lowlevel {
 
@@ -22,6 +22,9 @@ struct BodyJointCapability;
 
 struct BodyMotorIdentity;
 struct BodyMotorIdentityBuilder;
+
+struct AnkleFootCapabilityInfo;
+struct AnkleFootCapabilityInfoBuilder;
 
 struct BodyInfo;
 struct BodyInfoBuilder;
@@ -290,6 +293,375 @@ inline ::flatbuffers::Offset<BodyMotorIdentity> CreateBodyMotorIdentityDirect(
       present);
 }
 
+/// Startup-frozen per-foot parallel ankle capability and public bounds.
+/// Ordered LEFT (index 0) then RIGHT (index 1) in BodyInfo.ankle_capabilities.
+struct AnkleFootCapabilityInfo FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef AnkleFootCapabilityInfoBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_ACTIVE = 4,
+    VT_SUPPORTS_AB = 6,
+    VT_SUPPORTS_PR_DAMPING = 8,
+    VT_SUPPORTS_PR_POSITION = 10,
+    VT_PR_ROLL_REQUIRES_POSITIVE_PITCH_KP = 12,
+    VT_MOTOR_A_MIN = 14,
+    VT_MOTOR_A_MAX = 16,
+    VT_MOTOR_B_MIN = 18,
+    VT_MOTOR_B_MAX = 20,
+    VT_PITCH_MIN = 22,
+    VT_PITCH_MAX = 24,
+    VT_ROLL_MIN = 26,
+    VT_ROLL_MAX = 28,
+    VT_AB_KP_MAX = 30,
+    VT_AB_KD_MAX = 32,
+    VT_AB_FEEDFORWARD_COMMON_SCALE_MAX = 34,
+    VT_MOTOR_TAU_MAX = 36,
+    VT_MOTOR_QD_MAX = 38,
+    VT_PR_KP_PITCH_MAX = 40,
+    VT_PR_KD_PITCH_MIN = 42,
+    VT_PR_KD_PITCH_MAX = 44,
+    VT_PR_KP_ROLL_MAX = 46,
+    VT_PR_KD_ROLL_MAX = 48,
+    VT_KD_MOTOR_MIN_POSITION = 50,
+    VT_PR_DAMPING_KD_MAX = 52,
+    VT_RESIDUAL_TAU_MAX = 54,
+    VT_FEEDFORWARD_TAU_MAX = 56,
+    VT_TORQUE_LPF_ENABLED = 58,
+    VT_TORQUE_LPF_CUTOFF_RAD_S = 60,
+    VT_NEUTRAL_PITCH_COL_SS = 62,
+    VT_NEUTRAL_ROLL_COL_SS = 64,
+    VT_JOINT_TORQUE_ENFORCE_MOTOR_TAU_CAP = 66,
+    VT_PR_BOX_RADIALLY_PROJECTED = 68
+  };
+  bool active() const {
+    return GetField<uint8_t>(VT_ACTIVE, 0) != 0;
+  }
+  bool supports_ab() const {
+    return GetField<uint8_t>(VT_SUPPORTS_AB, 0) != 0;
+  }
+  bool supports_pr_damping() const {
+    return GetField<uint8_t>(VT_SUPPORTS_PR_DAMPING, 0) != 0;
+  }
+  bool supports_pr_position() const {
+    return GetField<uint8_t>(VT_SUPPORTS_PR_POSITION, 0) != 0;
+  }
+  bool pr_roll_requires_positive_pitch_kp() const {
+    return GetField<uint8_t>(VT_PR_ROLL_REQUIRES_POSITIVE_PITCH_KP, 1) != 0;
+  }
+  float motor_a_min() const {
+    return GetField<float>(VT_MOTOR_A_MIN, 0.0f);
+  }
+  float motor_a_max() const {
+    return GetField<float>(VT_MOTOR_A_MAX, 0.0f);
+  }
+  float motor_b_min() const {
+    return GetField<float>(VT_MOTOR_B_MIN, 0.0f);
+  }
+  float motor_b_max() const {
+    return GetField<float>(VT_MOTOR_B_MAX, 0.0f);
+  }
+  float pitch_min() const {
+    return GetField<float>(VT_PITCH_MIN, 0.0f);
+  }
+  float pitch_max() const {
+    return GetField<float>(VT_PITCH_MAX, 0.0f);
+  }
+  float roll_min() const {
+    return GetField<float>(VT_ROLL_MIN, 0.0f);
+  }
+  float roll_max() const {
+    return GetField<float>(VT_ROLL_MAX, 0.0f);
+  }
+  float ab_kp_max() const {
+    return GetField<float>(VT_AB_KP_MAX, 0.0f);
+  }
+  float ab_kd_max() const {
+    return GetField<float>(VT_AB_KD_MAX, 0.0f);
+  }
+  float ab_feedforward_common_scale_max() const {
+    return GetField<float>(VT_AB_FEEDFORWARD_COMMON_SCALE_MAX, 0.0f);
+  }
+  float motor_tau_max() const {
+    return GetField<float>(VT_MOTOR_TAU_MAX, 0.0f);
+  }
+  float motor_qd_max() const {
+    return GetField<float>(VT_MOTOR_QD_MAX, 0.0f);
+  }
+  float pr_kp_pitch_max() const {
+    return GetField<float>(VT_PR_KP_PITCH_MAX, 0.0f);
+  }
+  float pr_kd_pitch_min() const {
+    return GetField<float>(VT_PR_KD_PITCH_MIN, 0.0f);
+  }
+  float pr_kd_pitch_max() const {
+    return GetField<float>(VT_PR_KD_PITCH_MAX, 0.0f);
+  }
+  float pr_kp_roll_max() const {
+    return GetField<float>(VT_PR_KP_ROLL_MAX, 0.0f);
+  }
+  float pr_kd_roll_max() const {
+    return GetField<float>(VT_PR_KD_ROLL_MAX, 0.0f);
+  }
+  float kd_motor_min_position() const {
+    return GetField<float>(VT_KD_MOTOR_MIN_POSITION, 0.0f);
+  }
+  float pr_damping_kd_max() const {
+    return GetField<float>(VT_PR_DAMPING_KD_MAX, 0.0f);
+  }
+  float residual_tau_max() const {
+    return GetField<float>(VT_RESIDUAL_TAU_MAX, 0.0f);
+  }
+  float feedforward_tau_max() const {
+    return GetField<float>(VT_FEEDFORWARD_TAU_MAX, 0.0f);
+  }
+  bool torque_lpf_enabled() const {
+    return GetField<uint8_t>(VT_TORQUE_LPF_ENABLED, 0) != 0;
+  }
+  float torque_lpf_cutoff_rad_s() const {
+    return GetField<float>(VT_TORQUE_LPF_CUTOFF_RAD_S, 0.0f);
+  }
+  /// Neutral-pose pitch Jacobian column sum-of-squares S = J_01^2 + J_11^2
+  /// used to map virtual pitch gains to motor-local gains in admission/control.
+  double neutral_pitch_col_ss() const {
+    return GetField<double>(VT_NEUTRAL_PITCH_COL_SS, 2.0);
+  }
+  /// Neutral-pose roll Jacobian column sum-of-squares S = J_00^2 + J_10^2.
+  double neutral_roll_col_ss() const {
+    return GetField<double>(VT_NEUTRAL_ROLL_COL_SS, 0.0);
+  }
+  /// True when online joint_torque enforces motor_tau_max (e.g., B-sample waist).
+  bool joint_torque_enforce_motor_tau_cap() const {
+    return GetField<uint8_t>(VT_JOINT_TORQUE_ENFORCE_MOTOR_TAU_CAP, 0) != 0;
+  }
+  /// True when position-mode PR uses radial projection instead of an inscribed box.
+  bool pr_box_radially_projected() const {
+    return GetField<uint8_t>(VT_PR_BOX_RADIALLY_PROJECTED, 0) != 0;
+  }
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint8_t>(verifier, VT_ACTIVE, 1) &&
+           VerifyField<uint8_t>(verifier, VT_SUPPORTS_AB, 1) &&
+           VerifyField<uint8_t>(verifier, VT_SUPPORTS_PR_DAMPING, 1) &&
+           VerifyField<uint8_t>(verifier, VT_SUPPORTS_PR_POSITION, 1) &&
+           VerifyField<uint8_t>(verifier, VT_PR_ROLL_REQUIRES_POSITIVE_PITCH_KP, 1) &&
+           VerifyField<float>(verifier, VT_MOTOR_A_MIN, 4) &&
+           VerifyField<float>(verifier, VT_MOTOR_A_MAX, 4) &&
+           VerifyField<float>(verifier, VT_MOTOR_B_MIN, 4) &&
+           VerifyField<float>(verifier, VT_MOTOR_B_MAX, 4) &&
+           VerifyField<float>(verifier, VT_PITCH_MIN, 4) &&
+           VerifyField<float>(verifier, VT_PITCH_MAX, 4) &&
+           VerifyField<float>(verifier, VT_ROLL_MIN, 4) &&
+           VerifyField<float>(verifier, VT_ROLL_MAX, 4) &&
+           VerifyField<float>(verifier, VT_AB_KP_MAX, 4) &&
+           VerifyField<float>(verifier, VT_AB_KD_MAX, 4) &&
+           VerifyField<float>(verifier, VT_AB_FEEDFORWARD_COMMON_SCALE_MAX, 4) &&
+           VerifyField<float>(verifier, VT_MOTOR_TAU_MAX, 4) &&
+           VerifyField<float>(verifier, VT_MOTOR_QD_MAX, 4) &&
+           VerifyField<float>(verifier, VT_PR_KP_PITCH_MAX, 4) &&
+           VerifyField<float>(verifier, VT_PR_KD_PITCH_MIN, 4) &&
+           VerifyField<float>(verifier, VT_PR_KD_PITCH_MAX, 4) &&
+           VerifyField<float>(verifier, VT_PR_KP_ROLL_MAX, 4) &&
+           VerifyField<float>(verifier, VT_PR_KD_ROLL_MAX, 4) &&
+           VerifyField<float>(verifier, VT_KD_MOTOR_MIN_POSITION, 4) &&
+           VerifyField<float>(verifier, VT_PR_DAMPING_KD_MAX, 4) &&
+           VerifyField<float>(verifier, VT_RESIDUAL_TAU_MAX, 4) &&
+           VerifyField<float>(verifier, VT_FEEDFORWARD_TAU_MAX, 4) &&
+           VerifyField<uint8_t>(verifier, VT_TORQUE_LPF_ENABLED, 1) &&
+           VerifyField<float>(verifier, VT_TORQUE_LPF_CUTOFF_RAD_S, 4) &&
+           VerifyField<double>(verifier, VT_NEUTRAL_PITCH_COL_SS, 8) &&
+           VerifyField<double>(verifier, VT_NEUTRAL_ROLL_COL_SS, 8) &&
+           VerifyField<uint8_t>(verifier, VT_JOINT_TORQUE_ENFORCE_MOTOR_TAU_CAP, 1) &&
+           VerifyField<uint8_t>(verifier, VT_PR_BOX_RADIALLY_PROJECTED, 1) &&
+           verifier.EndTable();
+  }
+};
+
+struct AnkleFootCapabilityInfoBuilder {
+  typedef AnkleFootCapabilityInfo Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_active(bool active) {
+    fbb_.AddElement<uint8_t>(AnkleFootCapabilityInfo::VT_ACTIVE, static_cast<uint8_t>(active), 0);
+  }
+  void add_supports_ab(bool supports_ab) {
+    fbb_.AddElement<uint8_t>(AnkleFootCapabilityInfo::VT_SUPPORTS_AB, static_cast<uint8_t>(supports_ab), 0);
+  }
+  void add_supports_pr_damping(bool supports_pr_damping) {
+    fbb_.AddElement<uint8_t>(AnkleFootCapabilityInfo::VT_SUPPORTS_PR_DAMPING, static_cast<uint8_t>(supports_pr_damping), 0);
+  }
+  void add_supports_pr_position(bool supports_pr_position) {
+    fbb_.AddElement<uint8_t>(AnkleFootCapabilityInfo::VT_SUPPORTS_PR_POSITION, static_cast<uint8_t>(supports_pr_position), 0);
+  }
+  void add_pr_roll_requires_positive_pitch_kp(bool pr_roll_requires_positive_pitch_kp) {
+    fbb_.AddElement<uint8_t>(AnkleFootCapabilityInfo::VT_PR_ROLL_REQUIRES_POSITIVE_PITCH_KP, static_cast<uint8_t>(pr_roll_requires_positive_pitch_kp), 1);
+  }
+  void add_motor_a_min(float motor_a_min) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_MOTOR_A_MIN, motor_a_min, 0.0f);
+  }
+  void add_motor_a_max(float motor_a_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_MOTOR_A_MAX, motor_a_max, 0.0f);
+  }
+  void add_motor_b_min(float motor_b_min) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_MOTOR_B_MIN, motor_b_min, 0.0f);
+  }
+  void add_motor_b_max(float motor_b_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_MOTOR_B_MAX, motor_b_max, 0.0f);
+  }
+  void add_pitch_min(float pitch_min) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_PITCH_MIN, pitch_min, 0.0f);
+  }
+  void add_pitch_max(float pitch_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_PITCH_MAX, pitch_max, 0.0f);
+  }
+  void add_roll_min(float roll_min) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_ROLL_MIN, roll_min, 0.0f);
+  }
+  void add_roll_max(float roll_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_ROLL_MAX, roll_max, 0.0f);
+  }
+  void add_ab_kp_max(float ab_kp_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_AB_KP_MAX, ab_kp_max, 0.0f);
+  }
+  void add_ab_kd_max(float ab_kd_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_AB_KD_MAX, ab_kd_max, 0.0f);
+  }
+  void add_ab_feedforward_common_scale_max(float ab_feedforward_common_scale_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_AB_FEEDFORWARD_COMMON_SCALE_MAX, ab_feedforward_common_scale_max, 0.0f);
+  }
+  void add_motor_tau_max(float motor_tau_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_MOTOR_TAU_MAX, motor_tau_max, 0.0f);
+  }
+  void add_motor_qd_max(float motor_qd_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_MOTOR_QD_MAX, motor_qd_max, 0.0f);
+  }
+  void add_pr_kp_pitch_max(float pr_kp_pitch_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_PR_KP_PITCH_MAX, pr_kp_pitch_max, 0.0f);
+  }
+  void add_pr_kd_pitch_min(float pr_kd_pitch_min) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_PR_KD_PITCH_MIN, pr_kd_pitch_min, 0.0f);
+  }
+  void add_pr_kd_pitch_max(float pr_kd_pitch_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_PR_KD_PITCH_MAX, pr_kd_pitch_max, 0.0f);
+  }
+  void add_pr_kp_roll_max(float pr_kp_roll_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_PR_KP_ROLL_MAX, pr_kp_roll_max, 0.0f);
+  }
+  void add_pr_kd_roll_max(float pr_kd_roll_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_PR_KD_ROLL_MAX, pr_kd_roll_max, 0.0f);
+  }
+  void add_kd_motor_min_position(float kd_motor_min_position) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_KD_MOTOR_MIN_POSITION, kd_motor_min_position, 0.0f);
+  }
+  void add_pr_damping_kd_max(float pr_damping_kd_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_PR_DAMPING_KD_MAX, pr_damping_kd_max, 0.0f);
+  }
+  void add_residual_tau_max(float residual_tau_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_RESIDUAL_TAU_MAX, residual_tau_max, 0.0f);
+  }
+  void add_feedforward_tau_max(float feedforward_tau_max) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_FEEDFORWARD_TAU_MAX, feedforward_tau_max, 0.0f);
+  }
+  void add_torque_lpf_enabled(bool torque_lpf_enabled) {
+    fbb_.AddElement<uint8_t>(AnkleFootCapabilityInfo::VT_TORQUE_LPF_ENABLED, static_cast<uint8_t>(torque_lpf_enabled), 0);
+  }
+  void add_torque_lpf_cutoff_rad_s(float torque_lpf_cutoff_rad_s) {
+    fbb_.AddElement<float>(AnkleFootCapabilityInfo::VT_TORQUE_LPF_CUTOFF_RAD_S, torque_lpf_cutoff_rad_s, 0.0f);
+  }
+  void add_neutral_pitch_col_ss(double neutral_pitch_col_ss) {
+    fbb_.AddElement<double>(AnkleFootCapabilityInfo::VT_NEUTRAL_PITCH_COL_SS, neutral_pitch_col_ss, 2.0);
+  }
+  void add_neutral_roll_col_ss(double neutral_roll_col_ss) {
+    fbb_.AddElement<double>(AnkleFootCapabilityInfo::VT_NEUTRAL_ROLL_COL_SS, neutral_roll_col_ss, 0.0);
+  }
+  void add_joint_torque_enforce_motor_tau_cap(bool joint_torque_enforce_motor_tau_cap) {
+    fbb_.AddElement<uint8_t>(AnkleFootCapabilityInfo::VT_JOINT_TORQUE_ENFORCE_MOTOR_TAU_CAP, static_cast<uint8_t>(joint_torque_enforce_motor_tau_cap), 0);
+  }
+  void add_pr_box_radially_projected(bool pr_box_radially_projected) {
+    fbb_.AddElement<uint8_t>(AnkleFootCapabilityInfo::VT_PR_BOX_RADIALLY_PROJECTED, static_cast<uint8_t>(pr_box_radially_projected), 0);
+  }
+  explicit AnkleFootCapabilityInfoBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<AnkleFootCapabilityInfo> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<AnkleFootCapabilityInfo>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<AnkleFootCapabilityInfo> CreateAnkleFootCapabilityInfo(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    bool active = false,
+    bool supports_ab = false,
+    bool supports_pr_damping = false,
+    bool supports_pr_position = false,
+    bool pr_roll_requires_positive_pitch_kp = true,
+    float motor_a_min = 0.0f,
+    float motor_a_max = 0.0f,
+    float motor_b_min = 0.0f,
+    float motor_b_max = 0.0f,
+    float pitch_min = 0.0f,
+    float pitch_max = 0.0f,
+    float roll_min = 0.0f,
+    float roll_max = 0.0f,
+    float ab_kp_max = 0.0f,
+    float ab_kd_max = 0.0f,
+    float ab_feedforward_common_scale_max = 0.0f,
+    float motor_tau_max = 0.0f,
+    float motor_qd_max = 0.0f,
+    float pr_kp_pitch_max = 0.0f,
+    float pr_kd_pitch_min = 0.0f,
+    float pr_kd_pitch_max = 0.0f,
+    float pr_kp_roll_max = 0.0f,
+    float pr_kd_roll_max = 0.0f,
+    float kd_motor_min_position = 0.0f,
+    float pr_damping_kd_max = 0.0f,
+    float residual_tau_max = 0.0f,
+    float feedforward_tau_max = 0.0f,
+    bool torque_lpf_enabled = false,
+    float torque_lpf_cutoff_rad_s = 0.0f,
+    double neutral_pitch_col_ss = 2.0,
+    double neutral_roll_col_ss = 0.0,
+    bool joint_torque_enforce_motor_tau_cap = false,
+    bool pr_box_radially_projected = false) {
+  AnkleFootCapabilityInfoBuilder builder_(_fbb);
+  builder_.add_neutral_roll_col_ss(neutral_roll_col_ss);
+  builder_.add_neutral_pitch_col_ss(neutral_pitch_col_ss);
+  builder_.add_torque_lpf_cutoff_rad_s(torque_lpf_cutoff_rad_s);
+  builder_.add_feedforward_tau_max(feedforward_tau_max);
+  builder_.add_residual_tau_max(residual_tau_max);
+  builder_.add_pr_damping_kd_max(pr_damping_kd_max);
+  builder_.add_kd_motor_min_position(kd_motor_min_position);
+  builder_.add_pr_kd_roll_max(pr_kd_roll_max);
+  builder_.add_pr_kp_roll_max(pr_kp_roll_max);
+  builder_.add_pr_kd_pitch_max(pr_kd_pitch_max);
+  builder_.add_pr_kd_pitch_min(pr_kd_pitch_min);
+  builder_.add_pr_kp_pitch_max(pr_kp_pitch_max);
+  builder_.add_motor_qd_max(motor_qd_max);
+  builder_.add_motor_tau_max(motor_tau_max);
+  builder_.add_ab_feedforward_common_scale_max(ab_feedforward_common_scale_max);
+  builder_.add_ab_kd_max(ab_kd_max);
+  builder_.add_ab_kp_max(ab_kp_max);
+  builder_.add_roll_max(roll_max);
+  builder_.add_roll_min(roll_min);
+  builder_.add_pitch_max(pitch_max);
+  builder_.add_pitch_min(pitch_min);
+  builder_.add_motor_b_max(motor_b_max);
+  builder_.add_motor_b_min(motor_b_min);
+  builder_.add_motor_a_max(motor_a_max);
+  builder_.add_motor_a_min(motor_a_min);
+  builder_.add_pr_box_radially_projected(pr_box_radially_projected);
+  builder_.add_joint_torque_enforce_motor_tau_cap(joint_torque_enforce_motor_tau_cap);
+  builder_.add_torque_lpf_enabled(torque_lpf_enabled);
+  builder_.add_pr_roll_requires_positive_pitch_kp(pr_roll_requires_positive_pitch_kp);
+  builder_.add_supports_pr_position(supports_pr_position);
+  builder_.add_supports_pr_damping(supports_pr_damping);
+  builder_.add_supports_ab(supports_ab);
+  builder_.add_active(active);
+  return builder_.Finish();
+}
+
 struct BodyInfo FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef BodyInfoBuilder Builder;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
@@ -297,28 +669,50 @@ struct BodyInfo FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_SLOT_COUNT = 6,
     VT_JOINT_NAMES = 8,
     VT_JOINTS = 10,
-    VT_MOTOR_IDENTITIES = 12
+    VT_MOTOR_IDENTITIES = 12,
+    VT_LAYOUT_FINGERPRINT = 14,
+    VT_ANKLE_CAPABILITIES = 16,
+    VT_WAIST_CAPABILITY = 18
   };
-  /// Release roster interpretation version shared with BodyState; not a sample or process
-  /// restart counter.
+  /// Release roster version shared with BodyState: 0 is invalid, 1 is reserved
+  /// for legacy roster v1, and [2, UINT32_MAX] identify non-legacy layouts.
+  /// Not a sample or process restart counter, and not a substitute for
+  /// layout_fingerprint wire validation.
   uint32_t roster_version() const {
     return GetField<uint32_t>(VT_ROSTER_VERSION, 0);
   }
-  /// exactly 31 in v1, all logical ACTIVE
+  /// Frozen startup body slot count N (31 in roster v1), all logical ACTIVE.
   uint16_t slot_count() const {
     return GetField<uint16_t>(VT_SLOT_COUNT, 0);
   }
-  /// exactly31, public body order
+  /// Length N in startup-frozen public body order.
   const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *joint_names() const {
     return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *>(VT_JOINT_NAMES);
   }
-  /// exactly31; index/name/capability agree
+  /// Length N; index, name, and capability entries agree.
   const ::flatbuffers::Vector<const lowlevel::BodyJointCapability *> *joints() const {
     return GetPointer<const ::flatbuffers::Vector<const lowlevel::BodyJointCapability *> *>(VT_JOINTS);
   }
-  /// exactly31; present=true uses(bus,node_id); uninstalled14 has present=false
+  /// Length N; present=true uses (bus, node_id); uninstalled slots have present=false.
   const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::BodyMotorIdentity>> *motor_identities() const {
     return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::BodyMotorIdentity>> *>(VT_MOTOR_IDENTITIES);
+  }
+  /// Deterministic startup-frozen 64-bit body layout fingerprint over ordered
+  /// joint names and parallel mechanisms, exported for clients to echo in
+  /// ControlRequest and BodyCmd. 0 means missing or unspecified; producers map
+  /// hash zero to 1 so valid fingerprints are always nonzero.
+  uint64_t layout_fingerprint() const {
+    return GetField<uint64_t>(VT_LAYOUT_FINGERPRINT, 0);
+  }
+  /// Startup-frozen per-foot parallel ankle capabilities, ordered LEFT then RIGHT.
+  /// Empty or omitted when no parallel ankle adapter is configured.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo>> *ankle_capabilities() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo>> *>(VT_ANKLE_CAPABILITIES);
+  }
+  /// Startup-frozen parallel waist capability; omitted when no active parallel
+  /// waist adapter is configured.
+  const lowlevel::AnkleFootCapabilityInfo *waist_capability() const {
+    return GetPointer<const lowlevel::AnkleFootCapabilityInfo *>(VT_WAIST_CAPABILITY);
   }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
@@ -333,6 +727,12 @@ struct BodyInfo FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyOffset(verifier, VT_MOTOR_IDENTITIES) &&
            verifier.VerifyVector(motor_identities()) &&
            verifier.VerifyVectorOfTables(motor_identities()) &&
+           VerifyField<uint64_t>(verifier, VT_LAYOUT_FINGERPRINT, 8) &&
+           VerifyOffset(verifier, VT_ANKLE_CAPABILITIES) &&
+           verifier.VerifyVector(ankle_capabilities()) &&
+           verifier.VerifyVectorOfTables(ankle_capabilities()) &&
+           VerifyOffset(verifier, VT_WAIST_CAPABILITY) &&
+           verifier.VerifyTable(waist_capability()) &&
            verifier.EndTable();
   }
 };
@@ -356,6 +756,15 @@ struct BodyInfoBuilder {
   void add_motor_identities(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::BodyMotorIdentity>>> motor_identities) {
     fbb_.AddOffset(BodyInfo::VT_MOTOR_IDENTITIES, motor_identities);
   }
+  void add_layout_fingerprint(uint64_t layout_fingerprint) {
+    fbb_.AddElement<uint64_t>(BodyInfo::VT_LAYOUT_FINGERPRINT, layout_fingerprint, 0);
+  }
+  void add_ankle_capabilities(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo>>> ankle_capabilities) {
+    fbb_.AddOffset(BodyInfo::VT_ANKLE_CAPABILITIES, ankle_capabilities);
+  }
+  void add_waist_capability(::flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo> waist_capability) {
+    fbb_.AddOffset(BodyInfo::VT_WAIST_CAPABILITY, waist_capability);
+  }
   explicit BodyInfoBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -373,8 +782,14 @@ inline ::flatbuffers::Offset<BodyInfo> CreateBodyInfo(
     uint16_t slot_count = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> joint_names = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::BodyJointCapability *>> joints = 0,
-    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::BodyMotorIdentity>>> motor_identities = 0) {
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::BodyMotorIdentity>>> motor_identities = 0,
+    uint64_t layout_fingerprint = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo>>> ankle_capabilities = 0,
+    ::flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo> waist_capability = 0) {
   BodyInfoBuilder builder_(_fbb);
+  builder_.add_layout_fingerprint(layout_fingerprint);
+  builder_.add_waist_capability(waist_capability);
+  builder_.add_ankle_capabilities(ankle_capabilities);
   builder_.add_motor_identities(motor_identities);
   builder_.add_joints(joints);
   builder_.add_joint_names(joint_names);
@@ -389,17 +804,24 @@ inline ::flatbuffers::Offset<BodyInfo> CreateBodyInfoDirect(
     uint16_t slot_count = 0,
     const std::vector<::flatbuffers::Offset<::flatbuffers::String>> *joint_names = nullptr,
     const std::vector<lowlevel::BodyJointCapability> *joints = nullptr,
-    const std::vector<::flatbuffers::Offset<lowlevel::BodyMotorIdentity>> *motor_identities = nullptr) {
+    const std::vector<::flatbuffers::Offset<lowlevel::BodyMotorIdentity>> *motor_identities = nullptr,
+    uint64_t layout_fingerprint = 0,
+    const std::vector<::flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo>> *ankle_capabilities = nullptr,
+    ::flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo> waist_capability = 0) {
   auto joint_names__ = joint_names ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*joint_names) : 0;
   auto joints__ = joints ? _fbb.CreateVectorOfStructs<lowlevel::BodyJointCapability>(*joints) : 0;
   auto motor_identities__ = motor_identities ? _fbb.CreateVector<::flatbuffers::Offset<lowlevel::BodyMotorIdentity>>(*motor_identities) : 0;
+  auto ankle_capabilities__ = ankle_capabilities ? _fbb.CreateVector<::flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo>>(*ankle_capabilities) : 0;
   return lowlevel::CreateBodyInfo(
       _fbb,
       roster_version,
       slot_count,
       joint_names__,
       joints__,
-      motor_identities__);
+      motor_identities__,
+      layout_fingerprint,
+      ankle_capabilities__,
+      waist_capability);
 }
 
 struct RobotInfo FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
