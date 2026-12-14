@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import redirect_stdout
+import ctypes
 import io
 from pathlib import Path
 import socket
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 from examples.camera import hbmem_nv12_subscriber as example
 
@@ -183,6 +185,49 @@ class HbMemNv12ExampleTest(unittest.TestCase):
             finally:
                 stop_event.set()
                 thread.join(timeout=2.0)
+
+    def test_hbmem_client_import_populates_phys_addr(self):
+        captured = {}
+
+        def fake_import(in_ptr, out_ptr):
+            in_buf = ctypes.cast(
+                in_ptr, ctypes.POINTER(example._HbMemGraphicBufC)
+            ).contents
+            out_buf = ctypes.cast(
+                out_ptr, ctypes.POINTER(example._HbMemGraphicBufC)
+            ).contents
+            captured["fd"] = tuple(in_buf.fd)
+            captured["share_id"] = tuple(in_buf.share_id)
+            captured["size"] = tuple(in_buf.size)
+            captured["offset"] = tuple(in_buf.offset)
+            captured["phys_addr"] = tuple(in_buf.phys_addr)
+            out_buf.fd[0] = 99
+            out_buf.plane_cnt = in_buf.plane_cnt
+            out_buf.is_contig = in_buf.is_contig
+            out_buf.phys_addr[0] = in_buf.phys_addr[0]
+            out_buf.phys_addr[1] = in_buf.phys_addr[1]
+            return 0
+
+        fake_lib = Mock()
+        fake_lib.hb_mem_module_open.return_value = 0
+        fake_lib.hb_mem_module_close.return_value = 0
+        fake_lib.hb_mem_import_graph_buf.side_effect = fake_import
+        fake_lib.hb_mem_free_buf.return_value = 0
+
+        frame = _sample_frame(lease_id=3)
+        with patch("ctypes.CDLL", return_value=fake_lib):
+            client = example.HbMemClient()
+            out_buf = client.import_graphic_buf(frame)
+            self.assertEqual(captured["fd"], (-1, -1, -1))
+            self.assertEqual(captured["share_id"], frame.share_id)
+            self.assertEqual(captured["size"], frame.size)
+            self.assertEqual(captured["offset"], frame.offset)
+            self.assertEqual(captured["phys_addr"], frame.phys_addr)
+            self.assertEqual(out_buf.phys_addr[0], frame.phys_addr[0])
+            client.free_graphic_buf(out_buf)
+            client.close()
+        fake_lib.hb_mem_free_buf.assert_called_once_with(99)
+        fake_lib.hb_mem_module_close.assert_called_once_with()
 
 
 if __name__ == "__main__":

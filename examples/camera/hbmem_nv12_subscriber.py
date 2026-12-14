@@ -216,6 +216,7 @@ class HbMemClient:
             in_buf.share_id[p] = frame.share_id[p]
             in_buf.size[p] = frame.size[p]
             in_buf.offset[p] = frame.offset[p]
+            in_buf.phys_addr[p] = frame.phys_addr[p]
         in_buf.plane_cnt = frame.plane_cnt
         in_buf.format = frame.format
         in_buf.width = frame.width
