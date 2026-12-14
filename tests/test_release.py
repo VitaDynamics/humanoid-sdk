@@ -31,7 +31,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(manifest["control_request_version"], 4)
         self.assertIn(f'version = "{manifest["sdk_version"]}"',
                       (ROOT / "pyproject.toml").read_text())
-        self.assertEqual(manifest["sdk_version"], "1.0.2rc1")
+        self.assertEqual(manifest["sdk_version"], "1.0.2rc2")
         self.assertEqual(set(manifest["schema_sha256"]), {
             "body_cmd", "body_state", "control_ack", "control_request", "control_status",
             "end_effector_cmd", "end_effector_info", "end_effector_set_touch",
@@ -79,6 +79,9 @@ class ReleaseTest(unittest.TestCase):
                 'body_state_subscriber/body_state_subscriber.py',
                 'brainco_hand/README.md',
                 'brainco_hand/brainco_capture.py',
+                'camera/README.md',
+                'camera/hbmem_nv12_subscriber.py',
+                'camera/raw_nv12_subscriber.py',
                 'end_effector/README.md',
                 'end_effector/end_effector_external.py',
                 'end_effector/brainco_revo2.py',

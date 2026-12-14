@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.2rc2 — raw NV12 Aorta SHM and S100 hb_mem examples
+
+Python package `1.0.2rc2`, release tag `v1.0.2-rc.2`.
+
+- Add receive-only A-sample front `960x768` NV12 subscriber example over Aorta SHM
+  (`/image_front_raw/nv12_960_768`, `foxglove.RawImage`) via `examples/camera/raw_nv12_subscriber.py`.
+- Add receive-only S100 local `hb_mem` zero-copy `AF_UNIX` `SOCK_SEQPACKET` NV12 subscriber
+  example (`examples/camera/hbmem_nv12_subscriber.py`) preserving raw VIN Frame Start
+  `CLOCK_MONOTONIC` timestamps (`vin_fs_monotonic_ns`), `phys_addr[]` population for
+  `hb_mem_import_graph_buf()`, and `HbMemReleaseAck` lease return.
+- Add unit tests in `tests/test_raw_nv12_example.py` and `tests/test_hbmem_nv12_example.py`.
+- Retain `Aorta 2026.11.23` (ABI 15), `vbot-humanoid-msgs 0.1.7`, `flatbuffers 25.12.19`,
+  optional Pillow `12.0.0`, and `1.0.2rc1` Body/Control/display/audio behavior.
+
+
 ## 1.0.2rc1 — official Aorta runtime, display and audio examples
 
 Python package `1.0.2rc1`, release tag `v1.0.2-rc.1`.
