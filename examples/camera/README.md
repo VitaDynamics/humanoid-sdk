@@ -5,6 +5,7 @@ topic（默认 `/image_front_raw/nv12_960_768`），通过 `memoryview` 零拷�
 实时打印帧率、帧间隔与时间戳差值，并支持按需将原始帧保存为紧密打包的 `.nv12` 文件。
 
 依赖 SDK 配套的 `aorta-sdk`、`aorta-msgs` 和 `flatbuffers`，无需 NumPy 或 OpenCV。
+此组例程从 SDK `1.0.2 RC2` bundle 起提供（`1.0.2 RC1` / `1.0.1 RC3` bundle 不包含本组例程）。
 
 ## 运行方式
 
