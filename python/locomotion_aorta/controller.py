@@ -20,6 +20,7 @@ from .transport import (
     create_aorta_transport,
 )
 from .types import (
+    CONTROL_ERROR_LAYOUT_MISMATCH,
     ControlAck,
     ControlOperation,
     ControlRequest,
@@ -33,8 +34,8 @@ from ._body_codec import _same_body_description
 
 from .body_types import (
     BODY_SLOTS, BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
-    BODY_STATE_PROTOCOL_VERSION, BodyState, BodyCmd, BodyJointCmd, BodyCmdAction,
-    BodyInfo, GetRobotInfoResponse, ServiceStatus,
+    BODY_STATE_PROTOCOL_VERSION, LEGACY_BODY_ROSTER_VERSION, BodyState, BodyCmd,
+    BodyJointCmd, BodyCmdAction, BodyInfo, GetRobotInfoResponse, ServiceStatus,
     _BODY_FIELD_ALL, _BODY_FIELD_KP, _BODY_FIELD_Q,
 )
 
@@ -244,6 +245,11 @@ class ExternalController:
             return self._latest_status
 
     @property
+    def body_info(self) -> BodyInfo | None:
+        with self._condition:
+            return self._body_info
+
+    @property
     def trace_health(self):
         """Local recording health, including after close; None when disabled."""
         return None if self._trace is None else self._trace.health()
@@ -319,8 +325,14 @@ class ExternalController:
             self._ensure_open()
             if self._request_id is not None:
                 raise ExternalControlError("a control request is already active")
-            if self._runtime_binding.runtime_id is None:
+            if self._runtime_binding.runtime_id is None or self._body_info is None:
                 raise NotRunningError('get_robot_info must establish a valid runtime first')
+            if (self._body_info.roster_version > LEGACY_BODY_ROSTER_VERSION
+                    and self._body_info.layout_fingerprint == 0):
+                raise ExternalControlError(
+                    f'non-legacy BodyInfo (roster_version={self._body_info.roster_version}) '
+                    'requires a nonzero layout_fingerprint before control entry'
+                )
             runtime_id = self._runtime_binding.runtime_id
         if action_name == 'EXTERNAL':
             self.transport._prepare_body_output()
@@ -844,6 +856,7 @@ class ExternalController:
     def _request(self, operation: ControlOperation) -> ControlRequest:
         if self._request_id is None or self._request_action is None:
             raise ExternalControlError("no active request identity")
+        layout_fingerprint = 0 if self._body_info is None else self._body_info.layout_fingerprint
         return ControlRequest(
             request_id=self._request_id,
             client_id=self.client_id or self._proposed_client_id,
@@ -851,6 +864,7 @@ class ExternalController:
             action_name=self._request_action,
             control_id=self._control_id,
             runtime_id=self._runtime_binding.runtime_id,
+            layout_fingerprint=layout_fingerprint,
         )
 
     def _best_effort_cancel(self, *, request_id: str | None = None) -> None:
@@ -885,6 +899,9 @@ class ExternalController:
                     raise NotRunningError('control identity changed before encoding')
                 if request.client_id != (self.client_id or self._proposed_client_id):
                     raise NotRunningError('client identity changed before encoding')
+                expected_layout = 0 if self._body_info is None else self._body_info.layout_fingerprint
+                if request.layout_fingerprint != expected_layout:
+                    raise NotRunningError('body layout identity changed before encoding')
                 return fill()
         self.transport._publish_control(request, guard)
 
@@ -918,6 +935,8 @@ class ExternalController:
         if ack.accepted:
             return
         detail = ack.reason or f"error code {ack.error_code}"
+        if ack.error_code == CONTROL_ERROR_LAYOUT_MISMATCH:
+            detail = f"layout_fingerprint mismatch (error_code={ack.error_code}): {detail}"
         raise ControlRejectedError(
             f"{ack.operation.value} request was rejected: {detail}"
         )

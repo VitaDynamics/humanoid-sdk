@@ -9,6 +9,8 @@
 
 namespace production_mock {
 constexpr size_t kSlots = 31;
+inline constexpr int kControlOpCancel = 3;
+inline constexpr int kControlErrorLayoutMismatch = 1010;
 struct JointLimits {
   float q_min, q_max, dq_min, dq_max, tau_min, tau_max;
   float kp_min, kp_max, kd_min, kd_max;
@@ -23,6 +25,7 @@ struct Request {
   int operation = 0;
   std::string request_id, action;
   uint64_t client_id = 0, control_id = 0, runtime = 0;
+  uint64_t layout_fingerprint = 0;
 };
 struct Ack {
   std::string request_id, reason;
@@ -118,7 +121,8 @@ struct Output {
 class Protocol {
  public:
   Protocol(uint64_t seed, uint64_t command_timeout_ns,
-           uint64_t prepare_timeout_ns, int reject_operation = 0);
+           uint64_t prepare_timeout_ns, int reject_operation = 0,
+           uint64_t expected_layout_fingerprint = 0);
   Ack RequestControl(const Request&, uint64_t now_ns);
   bool Accept(const Command&, uint64_t now_ns);
   bool Tick(uint64_t now_ns, uint64_t wall_us);
@@ -159,6 +163,7 @@ class Protocol {
       prepared_ns_ = 0;
   uint64_t overwritten_ = 0;
   int reject_operation_;
+  uint64_t expected_layout_fingerprint_ = 0;
 };
 
 Request DecodeRequest(const std::vector<uint8_t>&);

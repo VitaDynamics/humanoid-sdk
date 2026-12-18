@@ -16,6 +16,7 @@ def _ceil_ms(value):
 
 PROTOCOL_VERSION = 4
 CONTROL_REQUEST_VERSION = 4
+CONTROL_ERROR_LAYOUT_MISMATCH = 1010
 
 
 class ControlOperation(str, Enum):
@@ -73,7 +74,7 @@ class HumanoidLowState:
 
 @dataclass(frozen=True, slots=True)
 class ControlRequest:
-    """Numeric control ownership and expected robot process identity."""
+    """Numeric control ownership, expected robot process identity, and body layout."""
 
     request_id: str
     client_id: int
@@ -82,6 +83,7 @@ class ControlRequest:
     control_id: int = 0
     protocol_version: int = CONTROL_REQUEST_VERSION
     runtime_id: int = 0
+    layout_fingerprint: int = 0
 
 
 @dataclass(frozen=True, slots=True)

@@ -300,15 +300,17 @@ def _load_aorta_bindings() -> _AortaBindings:
     control_status = importlib.import_module("locomotion_sdk.ControlStatus")
     body_state = importlib.import_module("lowlevel.BodyState")
     body_cmd = importlib.import_module("lowlevel.BodyCmd")
+    body_info = importlib.import_module("lowlevel.BodyInfo")
     info_response = importlib.import_module("aorta.services.humanoid_locomotion.GetRobotInfoResponse")
     # Reject the retired binding surface before opening a node. This only
     # checks the APIs used below; same-source BFBS and native ABI gates remain.
     required = (
-        (control_request, 'ControlRequest', ('GetRootAs', 'RuntimeId')),
+        (control_request, 'ControlRequest', ('GetRootAs', 'RuntimeId', 'LayoutFingerprint')),
         (control_ack, 'ControlAck', ('GetRootAs', 'RuntimeId', 'ClientId', 'ControlId')),
         (control_status, 'ControlStatus', ('GetRootAs', 'RuntimeId', 'ClientId', 'ControlId', 'Generation')),
         (body_state, 'BodyState', ('GetRootAs', 'RuntimeId', 'Joints')),
         (body_cmd, 'BodyCmd', ('GetRootAs', 'RuntimeId', 'ControlId', 'Joints')),
+        (body_info, 'BodyInfo', ('LayoutFingerprint',)),
         (info_response, 'GetRobotInfoResponse', ('GetRootAs', 'RuntimeId', 'Info')),
     )
     for module, root, methods in required:
@@ -317,6 +319,7 @@ def _load_aorta_bindings() -> _AortaBindings:
             if not callable(getattr(view, method, None)):
                 raise AortaBindingsUnavailableError('missing generated binding: ' + root + '.' + method)
     for module, name in ((control_request, 'ControlRequestAddRuntimeId'),
+                         (control_request, 'ControlRequestAddLayoutFingerprint'),
                          (body_cmd, 'BodyCmdAddRuntimeId'),
                          (body_cmd, 'BodyCmdAddControlId')):
         if not callable(getattr(module, name, None)):
@@ -353,7 +356,7 @@ def _fill_control_request(
     builder: Any,
     header: int,
 ) -> int:
-    for name in ('client_id', 'control_id', 'runtime_id'):
+    for name in ('client_id', 'control_id', 'runtime_id', 'layout_fingerprint'):
         value = getattr(request, name)
         if type(value) is not int or not 0 <= value < 2**64:
             raise ValueError(f'{name} must be a uint64')
@@ -375,6 +378,7 @@ def _fill_control_request(
     module.ControlRequestAddActionName(builder, action_name)
     module.ControlRequestAddControlId(builder, request.control_id)
     module.ControlRequestAddRuntimeId(builder, request.runtime_id)
+    module.ControlRequestAddLayoutFingerprint(builder, request.layout_fingerprint)
     return module.ControlRequestEnd(builder)
 
 

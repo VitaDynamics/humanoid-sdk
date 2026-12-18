@@ -122,8 +122,10 @@ def decode_body_state(view: Any) -> BodyState:
 
 def _same_body_description(left: BodyInfo, right: BodyInfo) -> bool:
     # Cold discovery only: invalid ranges may carry NaN, not a new description.
-    if (left.roster_version, left.slot_count, left.joint_names, left.motor_identities) != (
-            right.roster_version, right.slot_count, right.joint_names, right.motor_identities):
+    if (left.roster_version, left.slot_count, left.joint_names, left.motor_identities,
+            left.layout_fingerprint) != (
+            right.roster_version, right.slot_count, right.joint_names, right.motor_identities,
+            right.layout_fingerprint):
         return False
     if len(left.joints) != len(right.joints):
         return False

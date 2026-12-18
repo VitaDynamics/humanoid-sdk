@@ -835,3 +835,68 @@ class RobotInfoRuntimeR3Test(unittest.TestCase):
         self.assertEqual(decoded.error_message, 'right unavailable')
         self.assertEqual(decoded.runtime_id, 11)
         self.assertEqual(decoded.info.ts_info_us, 987)
+
+    def test_body_info_layout_fingerprint_decode_validation_and_comparison(self):
+        from aorta.services.humanoid_locomotion.GetRobotInfoResponse import (
+            GetRobotInfoResponse, GetRobotInfoResponseT,
+        )
+        from lowlevel.BodyInfo import BodyInfoT
+        from lowlevel.BodyJointCapability import BodyJointCapabilityT
+        from lowlevel.BodyMotorIdentity import BodyMotorIdentityT
+        from lowlevel.RobotInfo import RobotInfoT
+        from lowlevel.ee.EndEffectorCapability import EndEffectorCapabilityT
+
+        high_bit_fp = (1 << 63) + 17
+        max_uint64 = (1 << 64) - 1
+        bsample_roster_version = 2
+        robot_info_protocol_version = 2
+        test_ts_info_us = 1234
+        endpoint_sides = (1, 2)
+        slot_count = codec.BODY_SLOTS
+
+        def decode_with_fp(fingerprint):
+            body = BodyInfoT(
+                rosterVersion=bsample_roster_version,
+                slotCount=slot_count,
+                jointNames=['j' + str(i) for i in range(slot_count)],
+                joints=[BodyJointCapabilityT(bodyIndex=i) for i in range(slot_count)],
+                motorIdentities=[BodyMotorIdentityT() for _ in range(slot_count)],
+                layoutFingerprint=fingerprint,
+            )
+            info = RobotInfoT(
+                protocolVersion=robot_info_protocol_version,
+                tsInfoUs=test_ts_info_us,
+                body=body,
+                endEffectors=[
+                    EndEffectorCapabilityT(
+                        side=side, isMock=True, ready=False,
+                        status=ServiceStatus.UNAVAILABLE, reason='no endpoint',
+                    )
+                    for side in endpoint_sides
+                ],
+            )
+            reply = GetRobotInfoResponseT(
+                status=ServiceStatus.SUCCESS, runtimeId=BODY_RUNTIME_ID,
+                info=info, errorMessage='',
+            )
+            builder = flatbuffers.Builder(1)
+            builder.Finish(reply.Pack(builder))
+            return codec.decode_robot_info_response(
+                GetRobotInfoResponse.GetRootAs(builder.Output())
+            ).info.body
+
+        decoded = {}
+        for fingerprint in (0, high_bit_fp, max_uint64):
+            with self.subTest(fingerprint=fingerprint):
+                body = decode_with_fp(fingerprint)
+                self.assertEqual(body.layout_fingerprint, fingerprint)
+                decoded[fingerprint] = body
+
+        for invalid in (True, False, -1, 1 << 64, None, '1', 1.5):
+            with self.subTest(invalid=invalid), \
+                 self.assertRaisesRegex(ValueError, 'layout_fingerprint must be uint64'):
+                dataclasses.replace(decoded[high_bit_fp], layout_fingerprint=invalid)
+
+        self.assertTrue(codec._same_body_description(decoded[high_bit_fp], decode_with_fp(high_bit_fp)))
+        self.assertFalse(codec._same_body_description(decoded[high_bit_fp], decoded[max_uint64]))
+        self.assertFalse(codec._same_body_description(decoded[high_bit_fp], decoded[0]))
