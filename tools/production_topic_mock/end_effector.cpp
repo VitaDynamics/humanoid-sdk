@@ -111,7 +111,20 @@ std::vector<uint8_t> EncodeEEState(const EESnapshot& s,uint64_t id,uint64_t us) 
     out.axes.emplace_back(s.info.axes[i].state_fields&1, s.position[i],
                           unknown, unknown, unknown, unknown, 0);
   out.ready=true;out.output_allowed=s.output_allowed;out.inhibit_reason=s.inhibit_reason;
-  out.touch_enabled=s.touch_enabled;out.status_valid_mask=15;
+  out.touch_enabled=s.touch_enabled;
+  out.status_valid_mask = s.motor_state_valid
+      ? static_cast<uint8_t>(kEEStatusValidBaseMask | kEEStatusValidMotorStateBit)
+      : kEEStatusValidBaseMask;
+  if (s.motor_state_valid) {
+    out.motor_state = s.motor_state;
+  }
+  if (s.applied_valid && s.runtime != 0 && s.association_source_type != 0) {
+    out.applied_key_valid = true;
+    out.applied_session_id = s.applied.session;
+    out.applied_sequence = s.applied.sequence;
+    out.ts_first_output_us = s.output_us;
+    out.association_source_type = s.association_source_type;
+  }
   out.aorta_header=detail::MakeHeader<aorta::sys::AortaHeaderT>(
       id, us*1000, "production_topic_mock_SYNTHETIC");
   return detail::Pack<lowlevel::ee::EndEffectorState>(out);

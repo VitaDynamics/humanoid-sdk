@@ -12,9 +12,9 @@ import flatbuffers
 
 from locomotion_aorta import _end_effector_codec as codec
 from locomotion_aorta.end_effector_types import (
-    CommandKey, ControlMode, EndEffectorSubmission,
+    AxisMotorState, CommandKey, ControlMode, EndEffectorSubmission,
     EndEffectorTarget, Field, PositionDomain, SampleRef, SampleStream, TorqueDomain,
-    EndEffectorSetTouchRequest, ServiceStatus,
+    EndEffectorSetTouchRequest, ServiceStatus, _STATE_MOTOR_STATE_VALID,
 )
 
 
@@ -328,11 +328,94 @@ class EndEffectorCodecTest(unittest.TestCase):
 
     def test_current_is_amperes_and_signed_velocity_is_not_a_speed_limit(self):
         info = decode('info', info_object())
-        prepared = codec.prepare_target(info, EndEffectorTarget((ControlMode.POSITION,),
+        prepared = codec.prepare_target(info, EndEffectorTarget((ControlMode.POSITION_TORQUE,),
             (Field.CURRENT | Field.VEL,), current=(.125,), vel=(-.03125,)))
         self.assertEqual((prepared.current, prepared.vel), ((.125,), (-.03125,)))
         with self.assertRaises(ValueError):
             codec.prepare_target(info, dataclasses.replace(prepared, current=(125.,)))
+
+    def test_current_mode_and_per_axis_mode_field_mutual_exclusion(self):
+        obj = info_object(n=6)
+        obj.positionDomain = [PositionDomain.JOINT_ANGLE] * 6
+        obj.supportedModes = [
+            (1 << ControlMode.POSITION) if i == 1
+            else ((1 << ControlMode.POSITION) | (1 << ControlMode.CURRENT))
+            for i in range(6)
+        ]
+        obj.supportedCommandFields = [
+            (Field.POS | Field.VEL_LIMIT) if i == 1
+            else (Field.POS | Field.VEL_LIMIT | Field.CURRENT)
+            for i in range(6)
+        ]
+        obj.supportedStateFields = [Field.POS | Field.CURRENT | Field.ERROR_CODE] * 6
+        obj.validLimits = list(obj.supportedCommandFields)
+        obj.velMin = obj.velMax = obj.tauMin = obj.tauMax = []
+        obj.currentMin = [-1.0] * 6
+        obj.currentMax = [1.0] * 6
+        info = decode('info', obj)
+        codec.validate_info(info)
+        # Valid mixed target: 5 flexion axes in CURRENT, thumb_roll (axis 1) unselected in POSITION.
+        modes = tuple(ControlMode.POSITION if i == 1 else ControlMode.CURRENT for i in range(6))
+        fields = tuple(0 if i == 1 else Field.CURRENT for i in range(6))
+        prepared = codec.prepare_target(
+            info, EndEffectorTarget(modes, fields, current=(0.4, 0.0, 0.4, 0.4, 0.4, 0.4)))
+        self.assertEqual(prepared.mode, modes)
+        self.assertEqual(prepared.current, (0.4, 0.0, 0.4, 0.4, 0.4, 0.4))
+        # Reject CURRENT on unsupported axis 1, CURRENT without Field.CURRENT,
+        # CURRENT mixed with POS/VEL_LIMIT, and POSITION mixed with CURRENT.
+        bad_targets = (
+            EndEffectorTarget((ControlMode.CURRENT,) * 6, (Field.CURRENT,) * 6, current=(0.4,) * 6),
+            EndEffectorTarget(modes, (0, Field.POS, 0, 0, 0, 0), pos=(0.0, 0.02, 0.0, 0.0, 0.0, 0.0)),
+            EndEffectorTarget(modes, (Field.CURRENT | Field.POS, 0, 0, 0, 0, 0),
+                              pos=(0.02,) * 6, current=(0.4,) * 6),
+            EndEffectorTarget(modes, (Field.CURRENT | Field.VEL_LIMIT, 0, 0, 0, 0, 0),
+                              vel_limit=(0.05,) * 6, current=(0.4,) * 6),
+            EndEffectorTarget((ControlMode.POSITION,) * 6, (Field.POS | Field.CURRENT, 0, 0, 0, 0, 0),
+                              pos=(0.02,) * 6, current=(0.4,) * 6),
+            EndEffectorTarget(modes, fields, current=(1.5, 0.0, 0.4, 0.4, 0.4, 0.4)),
+        )
+        for bad in bad_targets:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                codec.prepare_target(info, bad)
+        # POSITION forbids TAU even when endpoint declares TAU.
+        pt_info = decode('info', info_object())
+        with self.assertRaises(ValueError):
+            codec.prepare_target(pt_info, EndEffectorTarget(
+                (ControlMode.POSITION,), (Field.POS | Field.TAU,), pos=(.03125,), tau=(.1,)))
+
+    def test_state_motor_state_and_applied_key_validation(self):
+        info = decode('info', info_object(n=2))
+        obj = state_object(n=2)
+        obj.statusValidMask = 15 | _STATE_MOTOR_STATE_VALID
+        obj.motorState = [AxisMotorState.RUNNING, AxisMotorState.STALLED]
+        obj.appliedSessionId = 42
+        obj.appliedSequence = 7
+        obj.tsFirstOutputUs = 123456
+        obj.appliedKeyValid = True
+        obj.associationSourceType = 1
+        state = decode('state', obj)
+        codec.validate_state(info, state)
+        self.assertEqual(state.motor_state, (AxisMotorState.RUNNING, AxisMotorState.STALLED))
+        self.assertEqual(
+            (state.applied_session_id, state.applied_sequence, state.ts_first_output_us,
+             state.applied_key_valid, state.association_source_type),
+            (42, 7, 123456, True, 1))
+        for changed in (
+            {'motor_state': (AxisMotorState.IDLE,)},
+            {'motor_state': (AxisMotorState.IDLE, 256)},
+            {'status_valid_mask': 15},
+            {'applied_key_valid': 1},
+            {'applied_key_valid': True, 'association_source_type': 0},
+            {'applied_session_id': -1},
+            {'ts_first_output_us': 2**64},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                codec.validate_state(info, dataclasses.replace(state, **changed))
+        cleared = dataclasses.replace(
+            state, status_valid_mask=15, motor_state=(),
+            applied_key_valid=False, association_source_type=0,
+            applied_session_id=0, applied_sequence=0, ts_first_output_us=0)
+        codec.validate_state(info, cleared)
 
     def test_each_command_field_keeps_its_own_limit_and_validity(self):
         info = decode('info', info_object())

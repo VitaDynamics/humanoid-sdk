@@ -11,7 +11,9 @@ from unittest.mock import patch
 
 from locomotion_aorta.trace import Session, Kind, Outcome
 from locomotion_aorta.trace.index import TraceIndex, uint_text
-from locomotion_aorta.trace.report import PAGE_SIZE, _application_status, _commands, generate_report
+from locomotion_aorta.trace.report import (
+    PAGE_SIZE, _application_status, _commands, _mcap_export, generate_report,
+)
 
 
 class TraceReportTests(unittest.TestCase):
@@ -188,6 +190,51 @@ class TraceReportTests(unittest.TestCase):
                     rows = list(index.db.execute('SELECT status,latency FROM application_status'))
                     self.assertEqual(rows, [('APPLICATION_KEY_INTERVAL_ONLY', uint_text(51))]
                                      if ambiguity is None else [])
+
+    def test_mcap_export_associates_ee_state_applied_key_and_rejects_mismatch(self):
+        with Session(self.trace, stages=('endpoint_publish',),
+                     streams=({'id': 2, 'name': 'left'},)) as session:
+            producer = session.producer('control')
+            ids = (0, 0, 0, 0, 1, 0, 11, 13, 42, 7, 0, 0)
+            producer.emit(Kind.EFFECTOR_COMMAND, timestamp_us=100, stream=2, stage=1, ids=ids)
+            producer.emit(Kind.EFFECTOR_COMMAND, timestamp_us=110, duration_us=11,
+                          stream=2, stage=1, ids=ids, outcome=Outcome.OK)
+        destination = self.root / 'ee-mcap-export'
+        destination.mkdir()
+        with TraceIndex(self.trace) as index:
+            _commands(index)
+            index.db.execute(
+                'CREATE TEMP TABLE mcap_messages(id INTEGER PRIMARY KEY, source TEXT, topic TEXT, '
+                'root TEXT, log_us TEXT, publish_us TEXT, status TEXT, reason TEXT, body TEXT)')
+            rows = (
+                ('/sdk/foot_humanoid/end_effector/left/state', dict(
+                    runtime_id=11, side=1, applied_key_valid=True,
+                    association_source_type=1, applied_session_id=42,
+                    applied_sequence=7, ts_first_output_us=120)),
+                ('/sdk/foot_humanoid/end_effector/right/state', dict(
+                    runtime_id=11, side=1, applied_key_valid=True,
+                    association_source_type=1, applied_session_id=42,
+                    applied_sequence=7, ts_first_output_us=120)),
+                ('/sdk/foot_humanoid/end_effector/left/state', dict(
+                    runtime_id=11, side=1, applied_key_valid=False,
+                    association_source_type=0, applied_session_id=0,
+                    applied_sequence=0, ts_first_output_us=0)),
+            )
+            for idx, (topic, payload) in enumerate(rows, start=1):
+                index.db.execute(
+                    'INSERT INTO mcap_messages VALUES(?,?,?,?,?,?,?,?,?)',
+                    (idx, 'src', topic, 'lowlevel.ee.EndEffectorState', '200', '200',
+                     'DECODED', '', json.dumps(payload)))
+            _mcap_export(index, destination, [])
+        exported = list(csv.DictReader((destination / 'mcap.csv').read_text().splitlines()))
+        self.assertEqual(exported[0]['association'], 'APPLICATION_KEY_OBSERVED')
+        self.assertEqual(exported[0]['command_row'], '1')
+        self.assertEqual(exported[1]['association'], 'NOT_AVAILABLE')
+        self.assertEqual(exported[1]['reason'], 'topic/side mismatch')
+        self.assertEqual(exported[2]['association'], 'NOT_AVAILABLE')
+        self.assertEqual(
+            exported[2]['reason'],
+            'public EE state has no valid applied command key; no nearest-time matching')
 
 
 if __name__ == '__main__':

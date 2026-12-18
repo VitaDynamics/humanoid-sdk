@@ -14,7 +14,8 @@ import flatbuffers
 
 from locomotion_aorta import _end_effector_codec as codec
 from locomotion_aorta.end_effector_types import (
-    EndEffectorState, EndEffectorTouch, InhibitReason, RegionStamp,
+    AxisMotorState, EndEffectorState, EndEffectorTouch, InhibitReason, RegionStamp,
+    _STATE_MOTOR_STATE_VALID,
 )
 from test_end_effector_codec import module, pack, state_object, touch_object
 from test_native_body_cmd import Publisher
@@ -241,7 +242,18 @@ class NativeEndEffectorFeedbackTest(unittest.TestCase):
             obj.outputAllowed = bool(seed & 2)
             obj.inhibitReason = seed % 5
             obj.touchEnabled = bool(seed & 4)
-            obj.statusValidMask = seed
+            obj.statusValidMask = seed | (_STATE_MOTOR_STATE_VALID if seed & 1 else 0)
+            if seed & 1:
+                states = (AxisMotorState.IDLE, AxisMotorState.RUNNING,
+                          AxisMotorState.STALLED, AxisMotorState.TURBO, AxisMotorState.UNKNOWN)
+                obj.motorState = [states[(seed + i) % len(states)] for i in range(len(obj.axes))]
+            else:
+                obj.motorState = None if seed & 2 else []
+            obj.appliedSessionId = rng.randrange(2**64) if seed & 1 else 0
+            obj.appliedSequence = rng.randrange(2**64) if seed & 1 else 0
+            obj.tsFirstOutputUs = rng.randrange(2**64) if seed & 1 else 0
+            obj.appliedKeyValid = bool(seed & 1)
+            obj.associationSourceType = (1 + seed % 3) if seed & 1 else 0
             values = (0., -0., 2**-149, -2**-149, math.nan, math.inf, -math.inf)
             for i, axis in enumerate(obj.axes):
                 axis.validFields = (0, 1, 0xffffffff)[i % 3]
@@ -308,6 +320,26 @@ class NativeEndEffectorFeedbackTest(unittest.TestCase):
             self.assertEqual(result.state_id, 123)
             self.assertIs(result.output_allowed, allowed)
             self.assertEqual(result.sample_ref.source_time_us, 0)
+
+    def test_state_motor_state_and_applied_scalars_native_parity_edges(self):
+        obj = state_object(n=6, sample=55)
+        obj.statusValidMask = 15 | _STATE_MOTOR_STATE_VALID
+        obj.motorState = [
+            AxisMotorState.IDLE, AxisMotorState.RUNNING, AxisMotorState.STALLED,
+            AxisMotorState.TURBO, AxisMotorState.UNKNOWN, AxisMotorState.IDLE,
+        ]
+        obj.appliedSessionId = 2**64 - 1
+        obj.appliedSequence = 2**63 + 9
+        obj.tsFirstOutputUs = 2**64 - 2
+        obj.appliedKeyValid = True
+        obj.associationSourceType = 1
+        result = self.compare('state', obj)
+        self.assertEqual(result.motor_state, tuple(obj.motorState))
+        self.assertEqual(result.applied_session_id, 2**64 - 1)
+        self.assertEqual(result.applied_sequence, 2**63 + 9)
+        self.assertEqual(result.ts_first_output_us, 2**64 - 2)
+        self.assertIs(result.applied_key_valid, True)
+        self.assertEqual(result.association_source_type, 1)
 
     def test_embedded_table_view_uses_supplied_offset_not_the_outer_root(self):
         for kind, obj in (('state', state_object()), ('touch', touch_object())):

@@ -358,4 +358,131 @@ int main() {
     assert(bsample.RequestControl(cancel_match, check_ns++).accepted);
     assert(bsample.status().phase == kPhaseIdle);
   }
+
+  // BrainCo Revo2 ControlMode.CURRENT(3), per-axis mode-field mutual exclusion,
+  // motor_state/applied_* snapshot fields, and 500ms current keepalive watchdog.
+  {
+    constexpr uint64_t kCurrentRuntimeId = 300;
+    constexpr uint64_t kPositionTimeoutNs = 100000000ULL;  // 100 ms
+    constexpr uint64_t kPrepareNs = 50000000ULL;
+    constexpr uint64_t kBaseNs = 1000000000ULL;
+    constexpr uint64_t kJustBeforeKeepaliveNs = 499000000ULL;
+    constexpr uint64_t kAtKeepaliveNs = kEECurrentKeepaliveTimeoutNs;
+    constexpr uint64_t kWallUs = 555000ULL;
+    constexpr size_t kFlexAxes = 2;
+
+    Protocol grasp(kCurrentRuntimeId, kPositionTimeoutNs, kPrepareNs);
+    EEInfo revo;
+    revo.side = 1;
+    revo.device_model = 1;
+    revo.layout_id = 9;
+    revo.touch_available = true;
+    EEAxis flex_axis;
+    flex_axis.modes = (1u << kEEModePosition) | (1u << kEEModeCurrent);
+    flex_axis.command_fields = kEEFieldPos | kEEFieldVelLimit | kEEFieldCurrent;
+    flex_axis.state_fields = kEEFieldPos | kEEFieldCurrent;
+    flex_axis.valid_limits = kEEFieldPos | kEEFieldVelLimit | kEEFieldCurrent;
+    flex_axis.pos_min = 0.f;
+    flex_axis.pos_max = 1.f;
+    flex_axis.vel_limit_max = 2.f;
+    flex_axis.current_min = -1.f;
+    flex_axis.current_max = 1.f;
+    EEAxis thumb_aux = flex_axis;
+    thumb_aux.modes = (1u << kEEModePosition);
+    thumb_aux.command_fields = kEEFieldPos | kEEFieldVelLimit;
+    thumb_aux.valid_limits = kEEFieldPos | kEEFieldVelLimit;
+    revo.axes = {flex_axis, thumb_aux};
+    revo.observation_sources = {{2, 1}};
+    grasp.ConfigureEE(revo, {0.1f, 0.2f});
+
+    Request req{4, 1, "grasp-req", "EXTERNAL", 7, 0, kCurrentRuntimeId};
+    const auto prep = grasp.RequestControl(req, kBaseNs);
+    assert(prep.accepted);
+    req.operation = 2;
+    req.control_id = prep.control_id;
+    assert(grasp.RequestControl(req, kBaseNs + 1).accepted);
+
+    EECommand cur;
+    cur.version = 2;
+    cur.runtime = kCurrentRuntimeId;
+    cur.layout_id = 9;
+    cur.side = 1;
+    cur.control_id = prep.control_id;
+    cur.key = {grasp.status().generation, 1};
+    cur.modes = {kEEModeCurrent, kEEModePosition};
+    cur.fields = {kEEFieldCurrent, 0};
+    cur.columns = {
+        std::vector<float>(kFlexAxes, 0.f),
+        std::vector<float>(kFlexAxes, 0.f),
+        std::vector<float>(kFlexAxes, 0.f),
+        std::vector<float>(kFlexAxes, 0.f),
+        std::vector<float>{0.4f, 0.f},
+    };
+    cur.observations = {{kCurrentRuntimeId, 1, 100, 2, 1, 7}};
+
+    // Reject CURRENT on thumb_aux axis 1 (mode unsupported).
+    auto bad_thumb = cur;
+    bad_thumb.modes = {kEEModeCurrent, kEEModeCurrent};
+    bad_thumb.fields = {kEEFieldCurrent, kEEFieldCurrent};
+    assert(!grasp.AcceptEE(bad_thumb, kBaseNs + 2, kWallUs));
+
+    // Reject CURRENT combined with POS or missing Field.CURRENT.
+    auto bad_mix = cur;
+    bad_mix.fields = {kEEFieldCurrent | kEEFieldPos, 0};
+    assert(!grasp.AcceptEE(bad_mix, kBaseNs + 3, kWallUs));
+    auto bad_empty_cur = cur;
+    bad_empty_cur.fields = {0, kEEFieldPos};
+    assert(!grasp.AcceptEE(bad_empty_cur, kBaseNs + 4, kWallUs));
+
+    // Reject POSITION combined with Field.CURRENT.
+    auto bad_pos_cur = cur;
+    bad_pos_cur.modes = {kEEModePosition, kEEModePosition};
+    bad_pos_cur.fields = {kEEFieldPos | kEEFieldCurrent, 0};
+    assert(!grasp.AcceptEE(bad_pos_cur, kBaseNs + 5, kWallUs));
+
+    // Accept valid mixed CURRENT on axis 0, unselected axis 1.
+    const uint64_t t_cmd = kBaseNs + 10;
+    assert(grasp.AcceptEE(cur, t_cmd, kWallUs));
+    assert(grasp.TickEE(t_cmd + 1, kWallUs + 5) == 1);
+    const auto active = grasp.SnapshotEE(1, t_cmd + kJustBeforeKeepaliveNs);
+    assert(active.applied_valid);
+    assert(active.applied.session == cur.key.session);
+    assert(active.applied.sequence == 1);
+    assert(active.output_us == kWallUs + 5);
+    assert(active.association_source_type == kEEAssociationSourceExternal);
+    assert(active.motor_state_valid && active.motor_state.size() == kFlexAxes);
+    assert(active.motor_state[0] == kEEAxisMotorStateRunning);
+    assert(active.motor_state[1] == kEEAxisMotorStateIdle);
+    assert(active.timeouts == 0);
+
+    // 500ms keepalive expiry disarms current mode and clears applied_key_valid.
+    const auto expired = grasp.SnapshotEE(1, t_cmd + kAtKeepaliveNs);
+    assert(!expired.applied_valid);
+    assert(expired.applied.session == 0 && expired.applied.sequence == 0);
+    assert(expired.output_us == 0 && expired.association_source_type == 0);
+    assert(expired.motor_state[0] == kEEAxisMotorStateIdle);
+    assert(expired.timeouts == 1);
+
+    // Re-enter CURRENT then explicitly switch axis 0 back to POSITION: clears
+    // current mask so pure POSITION uses command_timeout_ns_ (100ms), not 500ms.
+    const uint64_t t_reenter = t_cmd + kAtKeepaliveNs + 10;
+    cur.key.sequence = 2;
+    assert(grasp.AcceptEE(cur, t_reenter, kWallUs + 100));
+    assert(grasp.TickEE(t_reenter + 1, kWallUs + 101) == 1);
+    EECommand pos_back = cur;
+    pos_back.key.sequence = 3;
+    pos_back.modes = {kEEModePosition, kEEModePosition};
+    pos_back.fields = {kEEFieldPos, 0};
+    pos_back.columns[0] = {0.5f, 0.2f};
+    const uint64_t t_pos = t_reenter + 10;
+    assert(grasp.AcceptEE(pos_back, t_pos, kWallUs + 200));
+    assert(grasp.TickEE(t_pos + 1, kWallUs + 201) == 1);
+    const auto back = grasp.SnapshotEE(1, t_pos + 2);
+    assert(back.applied_valid && back.applied.sequence == 3);
+    assert(back.position[0] == 0.5f);
+    assert(back.motor_state[0] == kEEAxisMotorStateIdle);
+    // Pure POSITION timeout fires at command_timeout_ns_ (100ms).
+    const auto pos_timed_out = grasp.SnapshotEE(1, t_pos + kPositionTimeoutNs);
+    assert(!pos_timed_out.applied_valid && pos_timed_out.timeouts == 2);
+  }
 }

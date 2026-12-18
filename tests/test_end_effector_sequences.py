@@ -13,7 +13,9 @@ from unittest.mock import patch
 
 import locomotion_aorta as sdk
 from locomotion_aorta import BODY_CMD_TOPIC
-from locomotion_aorta.end_effector_types import CommandKey, Field, InhibitReason, SampleStream
+from locomotion_aorta.end_effector_types import (
+    CommandKey, ControlMode, EndEffectorTarget, Field, InhibitReason, SampleStream,
+)
 from examples.end_effector import end_effector_external as demo
 from test_examples import FakeClock, RecordingController
 from test_end_effector_external import Endpoint
@@ -173,7 +175,16 @@ class RobotProducedEndEffectorSequenceTest(unittest.TestCase):
         self.assertIs(self.client.motion_feedback()[1], stale)
 
     def test_actual_robot_touch_disable_replay_and_true_next_sample(self):
-        self.feed('info', 'brainco/info.fb')
+        from lowlevel.ee.TouchSensorType import TouchSensorType
+        info = self.feed('info', 'brainco/info.fb')
+        self.assertEqual(len(info.axis_names), 6)
+        for i in range(6):
+            has_current_mode = bool(info.supported_modes[i] & (1 << ControlMode.CURRENT))
+            has_current_field = bool(info.supported_command_fields[i] & Field.CURRENT)
+            self.assertEqual(has_current_mode, i != 1)
+            self.assertEqual(has_current_field, i != 1)
+        self.assertTrue(info.touch_available and len(info.touch_regions) == 5)
+        self.assertTrue(all(r.sensor_type == TouchSensorType.CAPACITIVE for r in info.touch_regions))
         old = self.feed('touch', 'brainco/touch.fb')
         disabled = self.feed('touch', 'brainco/touch_disabled.fb')
         self.assertEqual(disabled.touch_state_id, old.touch_state_id)
@@ -299,3 +310,45 @@ class EndEffectorSequenceTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         for path in ('brainco_hand/brainco_hand_external.py', 'gripper/gripper_external.py'):
             self.assertFalse((root/'examples'/path).exists())
+
+    def test_brainco_current_to_position_sequence_preserves_axis1_restriction(self):
+        clock = FakeClock()
+        controller = RecordingController(clock)
+        self.addCleanup(controller.close)
+        endpoint = Endpoint(controller, 'left', hand=True, touch=True)
+        n = len(endpoint.info.axis_names)
+        revo_info = replace(
+            endpoint.info,
+            supported_modes=tuple(
+                (1 << ControlMode.POSITION) if i == 1
+                else ((1 << ControlMode.POSITION) | (1 << ControlMode.CURRENT))
+                for i in range(n)),
+            supported_command_fields=tuple(
+                (Field.POS | Field.VEL_LIMIT) if i == 1
+                else (Field.POS | Field.VEL_LIMIT | Field.CURRENT)
+                for i in range(n)),
+            supported_state_fields=(Field.POS | Field.CURRENT | Field.ERROR_CODE,) * n,
+            valid_limits=tuple(
+                (Field.POS | Field.VEL_LIMIT) if i == 1
+                else (Field.POS | Field.VEL_LIMIT | Field.CURRENT)
+                for i in range(n)),
+            vel_min=(), vel_max=(), tau_min=(), tau_max=(),
+            current_min=(-1.0,) * n, current_max=(1.0,) * n,
+        )
+        endpoint.info = revo_info
+        controller.get_robot_info(.1)
+        controller.enter_external(.1)
+        try:
+            sample = endpoint.state.sample_ref
+            grasp_target = demo.position_target(
+                revo_info, None, current=(0.4, None, 0.4, 0.4, 0.4, 0.4))
+            grasp_sub = endpoint.publish(grasp_target, input_observations=(sample,))
+            self.assertEqual(grasp_sub.target.mode[1], ControlMode.POSITION)
+            self.assertEqual(grasp_sub.target.command_fields[1], 0)
+            self.assertTrue(all(grasp_sub.target.mode[i] == ControlMode.CURRENT for i in (0, 2, 3, 4, 5)))
+            open_target = demo.position_target(revo_info, (0.0,) * n, unit='rad')
+            open_sub = endpoint.publish(open_target, input_observations=(sample,))
+            self.assertEqual(open_sub.target.mode, (ControlMode.POSITION,) * n)
+            self.assertEqual(open_sub.key.sequence, grasp_sub.key.sequence + 1)
+        finally:
+            controller.exit_external(.1)

@@ -381,8 +381,13 @@ void Protocol::ConfigureEE(const EEInfo& info, const std::vector<float>& initial
     seen.push_back(source);
   }
   endpoint.configured = true;
+  endpoint.current_mode_axis_mask = 0;
+  endpoint.last_current_cmd_ns = 0;
   endpoint.snapshot.info = info;
   endpoint.snapshot.position = initial;
+  endpoint.snapshot.motor_state.assign(initial.size(), kEEAxisMotorStateIdle);
+  endpoint.snapshot.motor_state_valid = true;
+  endpoint.snapshot.association_source_type = 0;
   endpoint.snapshot.output_keys.resize(initial.size());
   endpoint.snapshot.output_key_valid.assign(initial.size(), false);
   endpoint.snapshot.runtime = runtime_id_;
@@ -398,8 +403,12 @@ void Protocol::InvalidateEE() {
     endpoint.has_pending = false;
     endpoint.last_valid_ns = 0;
     endpoint.timed_out = false;
+    endpoint.current_mode_axis_mask = 0;
+    endpoint.last_current_cmd_ns = 0;
     auto& s = endpoint.snapshot;
     s.received_valid = s.accepted_valid = s.applied_valid = false;
+    s.association_source_type = 0;
+    std::fill(s.motor_state.begin(), s.motor_state.end(), kEEAxisMotorStateIdle);
     std::fill(s.output_key_valid.begin(), s.output_key_valid.end(), false);
     s.output_allowed = false;
     s.inhibit_reason = 1;
@@ -435,13 +444,27 @@ bool Protocol::AcceptEE(const EECommand& cmd, uint64_t now, uint64_t wall_us) {
     // Actual IDs/time/validity are preserved, not regenerated or made into a
     // time/permission gate. Reusing one actual sample is legal.
   }
-  constexpr std::array<uint32_t, 5> bits{1, 2, 4, 8, 16};
+  constexpr std::array<uint32_t, 5> bits{
+      kEEFieldPos, kEEFieldVel, kEEFieldVelLimit, kEEFieldTau, kEEFieldCurrent};
   bool requested = false;
+  bool has_current_axis = false;
   for (size_t i = 0; i < n; ++i) {
     const auto& a = s.info.axes[i];
-    if ((cmd.modes[i] != 1 && cmd.modes[i] != 2) || !(a.modes & (1u << cmd.modes[i]))) return reject(5);
-    if ((cmd.fields[i] & ~uint32_t{95}) || (cmd.fields[i] & ~a.command_fields)) return reject(12);
-    requested |= cmd.fields[i] != 0;
+    const auto mode = cmd.modes[i];
+    const auto fields = cmd.fields[i];
+    const bool valid_mode =
+        mode == kEEModePosition || mode == kEEModePositionTorque ||
+        mode == kEEModeCurrent;
+    if (!valid_mode || !(a.modes & (1u << mode))) return reject(5);
+    if ((fields & ~kEEKnownCommandFields) || (fields & ~a.command_fields))
+      return reject(12);
+    if (mode == kEEModeCurrent &&
+        (!(fields & kEEFieldCurrent) || (fields & kEECurrentForbiddenFields)))
+      return reject(12);
+    if (mode == kEEModePosition && (fields & kEEPositionForbiddenFields))
+      return reject(12);
+    has_current_axis |= (mode == kEEModeCurrent);
+    requested |= fields != 0;
   }
   if (!requested) return reject(12);
   for (size_t col = 0; col < bits.size(); ++col) {
@@ -463,6 +486,7 @@ bool Protocol::AcceptEE(const EECommand& cmd, uint64_t now, uint64_t wall_us) {
   e.pending = cmd;
   e.has_pending = true;
   e.last_valid_ns = now;
+  if (has_current_axis) e.last_current_cmd_ns = now;
   e.timed_out = false;
   s.accepted = cmd.key;
   s.accepted_valid = true;
@@ -476,10 +500,25 @@ EESnapshot Protocol::SnapshotEE(uint8_t side, uint64_t now) {
   if (side < 1 || side > 2 || !endpoints_[side - 1].configured)
     throw std::invalid_argument("unconfigured synthetic endpoint");
   auto& e = endpoints_[side - 1];
-  if (e.last_valid_ns && now - e.last_valid_ns >= command_timeout_ns_ && !e.timed_out) {
+  const bool current_active = e.current_mode_axis_mask != 0;
+  const bool current_expired =
+      current_active &&
+      (!e.last_current_cmd_ns ||
+       now - e.last_current_cmd_ns >= kEECurrentKeepaliveTimeoutNs);
+  const bool position_expired =
+      !current_active && e.last_valid_ns &&
+      now - e.last_valid_ns >= command_timeout_ns_;
+  if ((current_expired || position_expired) && !e.timed_out) {
     e.timed_out = true;
     e.has_pending = false;
+    e.current_mode_axis_mask = 0;
+    e.last_current_cmd_ns = 0;
     e.snapshot.applied_valid = false;
+    e.snapshot.applied = {};
+    e.snapshot.output_us = 0;
+    e.snapshot.association_source_type = 0;
+    std::fill(e.snapshot.motor_state.begin(), e.snapshot.motor_state.end(),
+              kEEAxisMotorStateIdle);
     std::fill(e.snapshot.output_key_valid.begin(), e.snapshot.output_key_valid.end(), false);
     ++e.snapshot.timeouts;
   }
@@ -499,15 +538,25 @@ size_t Protocol::TickEE(uint64_t now, uint64_t wall_us) {
     const auto snapshot = SnapshotEE(static_cast<uint8_t>(side), now);
     if (!snapshot.output_allowed || !e.has_pending) continue;
     for (size_t i = 0; i < e.snapshot.position.size(); ++i) {
-      if (e.pending.fields[i] & 1) e.snapshot.position[i] = e.pending.columns[0][i];
-      if (e.pending.fields[i]) {
+      const uint32_t fields = e.pending.fields[i];
+      if (fields & kEEFieldPos) e.snapshot.position[i] = e.pending.columns[0][i];
+      if (fields) {
         e.snapshot.output_keys[i] = e.pending.key;
         e.snapshot.output_key_valid[i] = true;
+        if (e.pending.modes[i] == kEEModeCurrent) {
+          e.current_mode_axis_mask |= (uint64_t{1} << i);
+          e.snapshot.motor_state[i] = kEEAxisMotorStateRunning;
+        } else {
+          e.current_mode_axis_mask &= ~(uint64_t{1} << i);
+          e.snapshot.motor_state[i] = kEEAxisMotorStateIdle;
+        }
       }
     }
+    if (e.current_mode_axis_mask == 0) e.last_current_cmd_ns = 0;
     e.snapshot.applied = e.pending.key;
     e.snapshot.applied_valid = true;
     e.snapshot.output_us = wall_us;
+    e.snapshot.association_source_type = kEEAssociationSourceExternal;
     e.has_pending = false;
     ++applied;
   }

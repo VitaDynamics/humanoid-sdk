@@ -17,7 +17,8 @@ from .end_effector_types import (
     CommandKey, EndEffectorSide, EndEffectorSubmission,
     SampleRef, SampleStream, Field, SampleStatus,
     EndEffectorSetTouchRequest, ServiceStatus, TouchSetReason,
-    _INFO_TIME_PUBLISHED_VALID, _TOUCH_REGION_PAYLOAD_VALID, _TOUCH_REGION_STALE,
+    _INFO_TIME_PUBLISHED_VALID, _STATE_MOTOR_STATE_VALID,
+    _TOUCH_REGION_PAYLOAD_VALID, _TOUCH_REGION_STALE,
 )
 
 
@@ -64,6 +65,12 @@ def _same_sample(kind, old, new):
         for name, bit in codec._STATE_COLUMNS:
             if b & bit and _token(getattr(old, name)[index]) != _token(getattr(new, name)[index]):
                 raise ValueError('same State sample changed measurement')
+    old_motor_valid = bool(old.status_valid_mask & _STATE_MOTOR_STATE_VALID)
+    new_motor_valid = bool(new.status_valid_mask & _STATE_MOTOR_STATE_VALID)
+    if new_motor_valid and not old_motor_valid:
+        raise ValueError('same State sample restored motor_state validity')
+    if new_motor_valid and old.motor_state != new.motor_state:
+        raise ValueError('same State sample changed motor_state')
 
 
 def _new_publication(kind, old, new):
@@ -532,6 +539,15 @@ class EndEffectorClient:
                 self._condition.wait(remaining)
 
     def publish(self, target, *, input_observations=()):
+        """Publish a validated SI EndEffectorTarget on the owned session.
+
+        For BrainCo Revo2 axes in ``ControlMode.CURRENT``, the driver enforces
+        a 500 ms current-mode keepalive watchdog: callers must periodically
+        republish current commands within 500 ms while holding current mode.
+        On keepalive expiry, the driver executes Plan A safe disarm (holding
+        measured position via register 1022, or zero-current 1040 fallback
+        when feedback is stale) and clears ``applied_key_valid``.
+        """
         if self.connection._trace is not None:
             return self.connection._trace.call('endpoint_publish', self._publish_observed,
                                               target, input_observations=input_observations)

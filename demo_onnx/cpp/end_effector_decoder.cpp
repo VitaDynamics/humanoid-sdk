@@ -94,6 +94,12 @@ py::object DecodeState(const py::buffer &input, size_t offset,
       lt::Time(r, time);
     reference = sink->decoded(sink->owner, r, lt::EEDecode, 0);
   }
+  const auto* motor_state_vec = v->motor_state();
+  py::tuple motor_state(motor_state_vec ? motor_state_vec->size() : 0);
+  for (flatbuffers::uoffset_t i = 0;
+       motor_state_vec && i < motor_state_vec->size(); ++i) {
+    motor_state[i] = py::cast(motor_state_vec->Get(i));
+  }
   py::object result = state_type(
       py::arg("runtime_id") = v->runtime_id(),
       py::arg("layout_id") = v->layout_id(), py::arg("side") = v->side(),
@@ -120,7 +126,13 @@ py::object DecodeState(const py::buffer &input, size_t offset,
       py::arg("output_allowed") = v->output_allowed(),
       py::arg("inhibit_reason") = v->inhibit_reason(),
       py::arg("touch_enabled") = v->touch_enabled(),
-      py::arg("status_valid_mask") = v->status_valid_mask());
+      py::arg("status_valid_mask") = v->status_valid_mask(),
+      py::arg("motor_state") = motor_state,
+      py::arg("applied_session_id") = v->applied_session_id(),
+      py::arg("applied_sequence") = v->applied_sequence(),
+      py::arg("ts_first_output_us") = v->ts_first_output_us(),
+      py::arg("applied_key_valid") = v->applied_key_valid(),
+      py::arg("association_source_type") = v->association_source_type());
   lt::Attach(result, reference);
   return result;
 }
