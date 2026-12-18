@@ -1,8 +1,8 @@
 {
   "format_version": 1,
   "capture": {
-    "bytes": 6202,
-    "sha256": "2b4c715ccfb1185db0f03d6785c361cc1c8deca66f2d378991340191ef831104"
+    "bytes": 5856,
+    "sha256": "792afb402ad53b80f5c5ffdac459b447cadaffc5f00b1510d782809cc2588680"
   },
   "files": {
     "brainco/info.fb": {
@@ -10,20 +10,20 @@
       "sha256": "5a362b60f7de9523003f5615d3304cbe04b2aa5ed5e3145b9d87bd5b8306ab15"
     },
     "brainco/robot_info.fb": {
-      "bytes": 5280,
-      "sha256": "340f94ac0da027f0bc335a765b3fca10e2115de97627f61325db910baa429f51"
+      "bytes": 5312,
+      "sha256": "517fc982a5f9ae527ea6561f3430ef8bd045f1b772b52e358949d6a443baddca"
     },
     "brainco/touch.fb": {
       "bytes": 392,
-      "sha256": "fc6ed0642469b8e48b49270be5520b7d8dc53cfbbf7ae3610210cfc03b3849e4"
+      "sha256": "a8f9c1ef3bb88bc9f312f7877a15d29d53b248e19a2071bfbe2fe896c149efd0"
     },
     "brainco/touch_disabled.fb": {
       "bytes": 392,
-      "sha256": "e32caa7c720847cab3a242c119d2e38b52eda95412daab82700f913449994d52"
+      "sha256": "fd47001015cb6eb20be8fd62d84a7caf854e2e8c705b33d81b4b1234db75f200"
     },
     "brainco/touch_new.fb": {
       "bytes": 392,
-      "sha256": "594db058fc943d023d5f159c49367c9b8c30d9ef1133b47671eb2aa7ea60235b"
+      "sha256": "e05b9b0d6e99da1604b4942b5876122b8a47d54aebd011937e362349bcb97459"
     },
     "linker/info.fb": {
       "bytes": 568,
@@ -50,8 +50,8 @@
       "sha256": "3e7c782632c6e854f0156a5c06e67c63e82502e4656a50a1d2c275adbdbab474"
     },
     "linker/robot_info.fb": {
-      "bytes": 3928,
-      "sha256": "2631620851e9bc08c25bc90f87c3165f4df5c194758957583b0613e7116009b7"
+      "bytes": 3952,
+      "sha256": "06f0fff7ba82a2be48cf8bf3cf75b2445571d3969c222a2b55220dec5de42a95"
     },
     "linker/temperature.fb": {
       "bytes": 288,
@@ -67,57 +67,57 @@
     },
     "static/left_info.fb": {
       "bytes": 632,
-      "sha256": "c3d6bcecbb4924fd09856ddc8a6254192b42cd9e0fde8079bff577acd6a99170"
+      "sha256": "ccf21d25725ede14b45f95a5e4ff07fb20712b22960db6cf668333b9f5d2fdcf"
     },
     "static/left_info_republished.fb": {
       "bytes": 640,
-      "sha256": "fad375eaef8251a253802871467d467e9102ea081755a4ee98eac8561c45e853"
+      "sha256": "149a06ba01c6bf58959e7f48b5812a34564c1c4af9481b02ca851373ad1d18fc"
     },
     "static/left_new_runtime_info.fb": {
       "bytes": 632,
-      "sha256": "7836b24af873c6b003668ba221e967cfe2b8023b33cbafdc192b042aada0e1af"
+      "sha256": "87fc1e3a242f1fbeba39fc1001c16f51d5dd2f9350ad3e32fc9bb8fa03510e28"
     },
     "static/left_next_state.fb": {
       "bytes": 280,
-      "sha256": "a6d9a23e1ce88024c79a93b9c1bea3ef0a6ae9dab7bb9bdc8a718d62b5871733"
+      "sha256": "48deb86a7fe18808bbb049165d4f8d27bab88bba659de4c5f3dd427982c8b7e5"
     },
     "static/left_state.fb": {
       "bytes": 280,
-      "sha256": "dd3bfd6b5d51010e542ae4a287c1dbfcac63ef1c1f7639dfa095e9cb84f57961"
+      "sha256": "bb68bc7b2a84ab16868b944867ab61314c1707d3d653d14994489425a9ad58d2"
     },
     "static/new_runtime_robot_info.fb": {
-      "bytes": 4528,
-      "sha256": "d05543fb2f6cf30ebebe4db2978ff40a6580b614ef09e0fe5c39b836c680c2e0"
+      "bytes": 4480,
+      "sha256": "21d386fa5fffab0d4baca54b4b68e7e25d4cfae798aa4916486d025fc8d854f3"
     },
     "static/right_info.fb": {
       "bytes": 656,
-      "sha256": "de12613da6b3f360af9c474b71e0dfba9133dddf669ebf472b58e4a7a4233770"
+      "sha256": "f37b12fd071b8a6e2ad7e7a4cfb30dc9c451793578eafa3429d2aa18d93b4606"
     },
     "static/right_inhibited.fb": {
       "bytes": 280,
-      "sha256": "c1d484ca849c7f51f994ff39fefbb55997e90f36a2e65722916f30f94a4da566"
+      "sha256": "d80e08b432496b13f3da01063a194d2122502d784be68a3e707e0a5355a0cc25"
     },
     "static/right_state.fb": {
       "bytes": 280,
-      "sha256": "7a01ac8148bb314fd553270186ac4b9e50e1494bfb51de819a8bcbea23cc92f4"
+      "sha256": "44fb5a5176879cf3a5e90fcc1d768112416f7eb370119a90341f656b73d18c8a"
     },
     "static/robot_info.fb": {
-      "bytes": 4528,
-      "sha256": "ba13a7a052dcc7216455f4adc3aeded8091df082216582a7764edc39e99ac5d9"
+      "bytes": 4480,
+      "sha256": "a84744dce8841f50f81ad81c4340fd8f82bce968be6b5a00d9f88ec0675af933"
     }
   },
   "producer": {
     "repository": "VitaDynamics/vita-robot",
     "target": "//src/application/locomotion/humanoid:end_effector_command_runtime_test",
-    "commit": "9458362e0666ad25cdd4128e21f027242e0d6204",
-    "tree": "c5a3137ddd3b53ba848fbdcce90c7190b91bd5a2",
-    "elf_sha256": "24e6556a85b2977b19a71ce1a31f9c30491d07d3df51b604ae0e820fe39d42cc",
-    "invocation_sha256": "0bffee5e42f494adf00abb0cc895a4546a54e786fda33f457279934a1d616e24"
+    "commit": "f19e5fc71424f681236ab64db453e274ae5a494c",
+    "tree": "6f91286194672dc0615cbc2ec5cd32f87b4d2392",
+    "elf_sha256": "0d816da9a1d218b16a9dfed765c31bc4ad28479c8007641e54909a0083bbec10",
+    "invocation_sha256": "06839818e4168ddec890d7437694824555f6c71f678df2891dc51808733bcf35"
   },
   "schema_sha256": {
     "end_effector_info": "77dff3e0681e9cfd3c7ff26d9d882eea5cc580da31dbd7c62beb9d863b1f6401",
     "end_effector_state": "9fa8fccc64698b59806c5961007582fda187ccba916d1d28324828a97beee366",
     "end_effector_touch": "0078dcd78ec93b81a0d69b64894e137a188459c9933b8058276a80fbfd063acf",
-    "get_robot_info": "324d7a8c31ca14b05f15ff620a3751ef28a62802d17fd321c73d56cd46c2a5a7"
+    "get_robot_info": "51a2ac6d4379bc46c389168f38e73654042c869f2ab5a2e17998b0f6a9799204"
   }
 }

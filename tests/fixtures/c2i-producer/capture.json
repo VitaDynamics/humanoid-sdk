@@ -2,92 +2,92 @@
   "producer": {
     "repository": "VitaDynamics/vita-robot",
     "target": "//src/application/locomotion/humanoid:end_effector_command_runtime_test",
-    "commit": "9458362e0666ad25cdd4128e21f027242e0d6204",
-    "tree": "c5a3137ddd3b53ba848fbdcce90c7190b91bd5a2",
-    "elf_sha256": "24e6556a85b2977b19a71ce1a31f9c30491d07d3df51b604ae0e820fe39d42cc",
-    "invocation_sha256": "0bffee5e42f494adf00abb0cc895a4546a54e786fda33f457279934a1d616e24"
+    "commit": "f19e5fc71424f681236ab64db453e274ae5a494c",
+    "tree": "6f91286194672dc0615cbc2ec5cd32f87b4d2392",
+    "elf_sha256": "0d816da9a1d218b16a9dfed765c31bc4ad28479c8007641e54909a0083bbec10",
+    "invocation_sha256": "06839818e4168ddec890d7437694824555f6c71f678df2891dc51808733bcf35"
   },
   "schema_sha256": {
     "end_effector_info": "77dff3e0681e9cfd3c7ff26d9d882eea5cc580da31dbd7c62beb9d863b1f6401",
     "end_effector_state": "9fa8fccc64698b59806c5961007582fda187ccba916d1d28324828a97beee366",
     "end_effector_touch": "0078dcd78ec93b81a0d69b64894e137a188459c9933b8058276a80fbfd063acf",
-    "get_robot_info": "324d7a8c31ca14b05f15ff620a3751ef28a62802d17fd321c73d56cd46c2a5a7"
+    "get_robot_info": "51a2ac6d4379bc46c389168f38e73654042c869f2ab5a2e17998b0f6a9799204"
   },
   "schema_evidence": {
     "bfbs": {
       "end_effector_info": {
-        "path": "/mnt/cache/fangda.zhu/migration/work/SDK-C2I-35CE-CAPTURE-20261110/bazel-user/c6ea4f1105586fb10842e372eb600390/execroot/_main/bazel-out/x86_64-opt/bin/external/aorta_schemas_internal~/message/schemas/topic/lowlevel/end_effector_info.bfbs",
+        "path": "/root/bazel-dev-high-20261202/02f682f37fe2b2223c20613f1ce27233/execroot/_main/bazel-out/x86_64-opt/bin/external/aorta_schemas_internal~/message/schemas/topic/lowlevel/end_effector_info.bfbs",
         "bytes": 11584,
         "sha256": "77dff3e0681e9cfd3c7ff26d9d882eea5cc580da31dbd7c62beb9d863b1f6401",
         "linked_elf_exact_byte_offsets": [
-          36224992,
-          49189752,
-          81553491
+          36514080,
+          49200496,
+          63955979
         ]
       },
       "end_effector_state": {
-        "path": "/mnt/cache/fangda.zhu/migration/work/SDK-C2I-35CE-CAPTURE-20261110/bazel-user/c6ea4f1105586fb10842e372eb600390/execroot/_main/bazel-out/x86_64-opt/bin/external/aorta_schemas_internal~/message/schemas/topic/lowlevel/end_effector_state.bfbs",
+        "path": "/root/bazel-dev-high-20261202/02f682f37fe2b2223c20613f1ce27233/execroot/_main/bazel-out/x86_64-opt/bin/external/aorta_schemas_internal~/message/schemas/topic/lowlevel/end_effector_state.bfbs",
         "bytes": 8896,
         "sha256": "9fa8fccc64698b59806c5961007582fda187ccba916d1d28324828a97beee366",
         "linked_elf_exact_byte_offsets": [
-          36216064,
-          49201354,
-          76856856
+          36486432,
+          49230833,
+          57673748
         ]
       },
       "end_effector_touch": {
-        "path": "/mnt/cache/fangda.zhu/migration/work/SDK-C2I-35CE-CAPTURE-20261110/bazel-user/c6ea4f1105586fb10842e372eb600390/execroot/_main/bazel-out/x86_64-opt/bin/external/aorta_schemas_internal~/message/schemas/topic/lowlevel/end_effector_touch.bfbs",
+        "path": "/root/bazel-dev-high-20261202/02f682f37fe2b2223c20613f1ce27233/execroot/_main/bazel-out/x86_64-opt/bin/external/aorta_schemas_internal~/message/schemas/topic/lowlevel/end_effector_touch.bfbs",
         "bytes": 8136,
         "sha256": "0078dcd78ec93b81a0d69b64894e137a188459c9933b8058276a80fbfd063acf",
         "linked_elf_exact_byte_offsets": [
-          36287424,
-          76865770
+          36530368,
+          57682662
         ]
       },
       "get_robot_info": {
-        "path": "/mnt/cache/fangda.zhu/migration/work/SDK-C2I-35CE-CAPTURE-20261110/bazel-user/c6ea4f1105586fb10842e372eb600390/execroot/_main/bazel-out/x86_64-opt/bin/external/aorta_schemas_internal~/message/schemas/service/humanoid_locomotion/get_robot_info.bfbs",
-        "bytes": 15048,
-        "sha256": "324d7a8c31ca14b05f15ff620a3751ef28a62802d17fd321c73d56cd46c2a5a7",
+        "path": "/root/bazel-dev-high-20261202/02f682f37fe2b2223c20613f1ce27233/execroot/_main/bazel-out/x86_64-opt/bin/external/aorta_schemas_internal~/message/schemas/service/humanoid_locomotion/get_robot_info.bfbs",
+        "bytes": 18632,
+        "sha256": "51a2ac6d4379bc46c389168f38e73654042c869f2ab5a2e17998b0f6a9799204",
         "linked_elf_exact_byte_offsets": [
-          36200992,
-          49210268,
-          81572991
+          36495424,
+          49212098,
+          63982471
         ]
       }
     },
     "elf": {
-      "path": "/mnt/cache/fangda.zhu/migration/work/SDK-C2I-35CE-CAPTURE-20261110/bazel-user/c6ea4f1105586fb10842e372eb600390/execroot/_main/bazel-out/x86_64-opt/bin/src/application/locomotion/humanoid/end_effector_command_runtime_test",
-      "bytes": 202952648,
-      "sha256": "24e6556a85b2977b19a71ce1a31f9c30491d07d3df51b604ae0e820fe39d42cc"
+      "path": "/root/bazel-dev-high-20261202/02f682f37fe2b2223c20613f1ce27233/execroot/_main/bazel-out/x86_64-opt/bin/src/application/locomotion/humanoid/end_effector_command_runtime_test",
+      "bytes": 201510768,
+      "sha256": "0d816da9a1d218b16a9dfed765c31bc4ad28479c8007641e54909a0083bbec10"
     },
     "invocation": {
-      "path": "/mnt/cache/fangda.zhu/migration/work/SDK-C2I-35CE-CAPTURE-20261110/evidence/native-invocation.json",
-      "bytes": 1743,
-      "sha256": "0bffee5e42f494adf00abb0cc895a4546a54e786fda33f457279934a1d616e24"
+      "path": "artifacts/developer-high/BS-HUMANOID-SDK-MSGS-018-SYNC-A1-evidence/c2i-native-invocation.json",
+      "bytes": 987,
+      "sha256": "06839818e4168ddec890d7437694824555f6c71f678df2891dc51808733bcf35"
     },
     "boundary": "Linked exact BFBS bytes match the four SDK pins. Runtime schema registration/selection for each export was not independently instrumented; actual three producer scenarios and four service-call roundtrips passed."
   },
   "source_capture": {
-    "path": "/mnt/cache/fangda.zhu/migration/work/SDK-C2I-35CE-CAPTURE-20261110/bazel-user/c6ea4f1105586fb10842e372eb600390/execroot/_main/bazel-out/x86_64-opt/testlogs/src/application/locomotion/humanoid/end_effector_command_runtime_test/test.outputs/outputs.zip",
-    "bytes": 12728,
-    "sha256": "8f432b89096f533ddc43132988169194fc6d552c291c2d098d9a6bec34e38f98"
+    "path": "/root/bazel-dev-high-20261202/02f682f37fe2b2223c20613f1ce27233/execroot/_main/bazel-out/x86_64-opt/testlogs/src/application/locomotion/humanoid/end_effector_command_runtime_test/test.outputs/outputs.zip",
+    "bytes": 12786,
+    "sha256": "bc4c0616ff447cf3556882630ca2bd4f114ccbfaa229491b3aefb863f870dba9"
   },
   "source_identity": {
     "path": "src/application/locomotion/humanoid/test/end_effector_command_runtime_test.cpp",
-    "blob": "c3cf16980dcd52f09357ef92b6a297cfa2c575ea",
-    "bytes": 221841,
-    "sha256": "8c4ea94106b0a9f7136529e0eae1dae1597ee0f9eaeaea3ba26cfa55a2ffbb08",
-    "schema_commit": "35ce9eb82d5b707cebcf5943504b6beb52e52d21",
-    "module_sha256": "b935bfd2352bebaff58733a20c0d93bf0ff4dc7cb7afcbb171961e780ce4fdb7",
-    "lock_sha256": "c108662b2a25e65122cb3b5883829d6b9c55a53273df246ea8c2279057bef14a"
+    "blob": "3845c66efa297f5b7815f2f0efc704aea635d33e",
+    "bytes": 97007,
+    "sha256": "81c7b3cd5cb38bec10a359e99033e13a114ec26a5908aadcc99738360e26c844",
+    "schema_commit": "ff50fd678051b4817f4661240710a8d55938c057",
+    "module_sha256": "ac1afca7f0bafbb48605c87910a2cf48033570014666a14d1ff2cdd0e7dcfcd7",
+    "lock_sha256": "51c197972058cebc66e1073e0e49e77ebc452e79c58ab124b7a0d3e2c93485f2"
   },
   "evidence_status": {
     "raw_capture_status": "CAPTURED_25_FULL_ORIGINAL_PRODUCER_TARGET_PASS",
     "producer_target_status": "PASSED",
     "native_rc": 0,
     "producer_case_counts": {
-      "TOTAL": 70,
-      "PASSED": 70,
+      "TOTAL": 35,
+      "PASSED": 35,
       "FAILED": 0,
       "SKIPPED": 0
     },
@@ -103,12 +103,12 @@
       "brainco/robot_info.fb"
     ],
     "xml": {
-      "path": "/mnt/cache/fangda.zhu/migration/work/SDK-C2I-35CE-CAPTURE-20261110/bazel-user/c6ea4f1105586fb10842e372eb600390/execroot/_main/bazel-out/x86_64-opt/testlogs/src/application/locomotion/humanoid/end_effector_command_runtime_test/test.xml",
-      "bytes": 21439,
-      "sha256": "42eef415eb151d1ff5b7e9f247ab865be5d0d6a31d0dc82aca712399d55f03df"
+      "path": "/root/bazel-dev-high-20261202/02f682f37fe2b2223c20613f1ce27233/execroot/_main/bazel-out/x86_64-opt/testlogs/src/application/locomotion/humanoid/end_effector_command_runtime_test/test.xml",
+      "bytes": 10719,
+      "sha256": "33ccbe982da83fa4ca99bcc51621ef72d02865ed47dedeff4ecee26089ff652a"
     },
-    "native_completed_at": "2026-11-10T22:47:44.187908+08:00",
-    "note": "Actual production projector/serializer/service over original synthetic/native test inputs; not physical device/HIL, SDK consumer/ABI/strict or full122 acceptance."
+    "native_completed_at": "2026-12-18T20:33:56.572756+08:00",
+    "note": "Actual production projector/serializer/service over original synthetic/native test inputs; not physical device/HIL, SDK consumer/ABI/strict or full acceptance."
   },
   "capture_metadata_origin": "Assembled from actual invocation/ELF/XML/undeclared outputs after execution; 25 FB bytes copied without rewriting. Ancillary original linker/sequence.txt retained outside the consumer25 directory."
 }

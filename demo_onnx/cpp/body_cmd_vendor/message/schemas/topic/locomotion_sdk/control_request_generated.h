@@ -66,7 +66,8 @@ struct ControlRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_CLIENT_ID = 12,
     VT_ACTION_NAME = 14,
     VT_CONTROL_ID = 16,
-    VT_RUNTIME_ID = 18
+    VT_RUNTIME_ID = 18,
+    VT_LAYOUT_FINGERPRINT = 20
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
@@ -106,6 +107,15 @@ struct ControlRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint64_t runtime_id() const {
     return GetField<uint64_t>(VT_RUNTIME_ID, 0);
   }
+  /// Expected deterministic 64-bit body layout fingerprint copied from
+  /// BodyInfo.layout_fingerprint for PREPARE and COMMIT. 0 means missing or
+  /// unspecified; non-legacy layouts require a nonzero value matching the
+  /// startup-frozen layout, while safe CANCEL withdrawal remains governed by
+  /// server session policy. Carrying this field alone does not enforce server
+  /// rejection or authorize control.
+  uint64_t layout_fingerprint() const {
+    return GetField<uint64_t>(VT_LAYOUT_FINGERPRINT, 0);
+  }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -120,6 +130,7 @@ struct ControlRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            verifier.VerifyString(action_name()) &&
            VerifyField<uint64_t>(verifier, VT_CONTROL_ID, 8) &&
            VerifyField<uint64_t>(verifier, VT_RUNTIME_ID, 8) &&
+           VerifyField<uint64_t>(verifier, VT_LAYOUT_FINGERPRINT, 8) &&
            verifier.EndTable();
   }
 };
@@ -152,6 +163,9 @@ struct ControlRequestBuilder {
   void add_runtime_id(uint64_t runtime_id) {
     fbb_.AddElement<uint64_t>(ControlRequest::VT_RUNTIME_ID, runtime_id, 0);
   }
+  void add_layout_fingerprint(uint64_t layout_fingerprint) {
+    fbb_.AddElement<uint64_t>(ControlRequest::VT_LAYOUT_FINGERPRINT, layout_fingerprint, 0);
+  }
   explicit ControlRequestBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -172,8 +186,10 @@ inline ::flatbuffers::Offset<ControlRequest> CreateControlRequest(
     uint64_t client_id = 0,
     ::flatbuffers::Offset<::flatbuffers::String> action_name = 0,
     uint64_t control_id = 0,
-    uint64_t runtime_id = 0) {
+    uint64_t runtime_id = 0,
+    uint64_t layout_fingerprint = 0) {
   ControlRequestBuilder builder_(_fbb);
+  builder_.add_layout_fingerprint(layout_fingerprint);
   builder_.add_runtime_id(runtime_id);
   builder_.add_control_id(control_id);
   builder_.add_client_id(client_id);
@@ -194,7 +210,8 @@ inline ::flatbuffers::Offset<ControlRequest> CreateControlRequestDirect(
     uint64_t client_id = 0,
     const char *action_name = nullptr,
     uint64_t control_id = 0,
-    uint64_t runtime_id = 0) {
+    uint64_t runtime_id = 0,
+    uint64_t layout_fingerprint = 0) {
   auto request_id__ = request_id ? _fbb.CreateString(request_id) : 0;
   auto action_name__ = action_name ? _fbb.CreateString(action_name) : 0;
   return locomotion_sdk::CreateControlRequest(
@@ -206,7 +223,8 @@ inline ::flatbuffers::Offset<ControlRequest> CreateControlRequestDirect(
       client_id,
       action_name__,
       control_id,
-      runtime_id);
+      runtime_id,
+      layout_fingerprint);
 }
 
 inline const locomotion_sdk::ControlRequest *GetControlRequest(const void *buf) {
