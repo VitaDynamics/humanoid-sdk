@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (Candidate Draft — temp schema `0.0.0+ga8b7f0baa599`)
+
+- Sync generated C++ headers, BFBS digests, and dependency metadata to temporary
+  candidate schema pack `vbot-humanoid-msgs==0.0.0+ga8b7f0baa599` (schema commit
+  `a8b7f0baa599`, adding `ControlMode.CURRENT=3`, `AxisMotorState`,
+  `EndEffectorState.motor_state` gated by `status_valid_mask` bit 4, and 5
+  `applied_*` association scalars including `ts_first_output_us`). Official
+  mainline release will switch to `vbot-humanoid-msgs==0.1.9`.
+
 ## 1.0.2rc2 — raw NV12 Aorta SHM and S100 hb_mem examples
 
 Python package `1.0.2rc2`, release tag `v1.0.2-rc.2`.

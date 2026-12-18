@@ -16,7 +16,7 @@ RC3 包含 SDK #27 的显式 BodyCmd4 电机 A/B 命令及对应 MCAP 解析。
 默认 BodyCmd3 继续表示踝 PR；使用 v4 时须匹配固件的 `motor_theta` 配置。
 已发布 RC2 的安装包保持原有默认 v3 行为。
 
-1.0.2 RC2 配套人形消息包 `0.1.8` 与正式 Aorta `2026.11.23`（ABI 15），
+1.0.2 RC2 配套临时候选人形消息包 `0.0.0+ga8b7f0baa599`（仅限临时候选验证，正式合入前切回 `0.1.9`）与正式 Aorta `2026.11.23`（ABI 15），
 包含显示消息绑定、屏幕控制、原始音频录制以及 A 样前视 960×768 原始 NV12 订阅（Aorta SHM 与 S100 本机 `hb_mem` 零拷贝 IPC）例程。既有 1.0.1 RC3 安装仍以原交付清单为准。
 屏幕例程还需要 Pillow；1.0.2 RC2 完整 bundle 附带双架构 Pillow wheel，
 可用 `python -m pip install --no-index --find-links ./wheelhouse Pillow==12.0.0` 安装。
