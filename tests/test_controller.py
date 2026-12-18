@@ -1,4 +1,5 @@
 from body_fixtures import sample_motor, robot_info_reply
+import itertools
 import math
 import struct
 from enum import IntEnum
@@ -35,7 +36,10 @@ from locomotion_aorta import (
     BodyCmd,
     BodyJointCmd,
     NotRunningError,
+    PullController,
 )
+from locomotion_aorta.body_types import LEGACY_BODY_ROSTER_VERSION
+from locomotion_aorta.types import CONTROL_ERROR_LAYOUT_MISMATCH
 from locomotion_aorta._policy_state import ASAMPLE_BODY_JOINT_NAMES
 
 
@@ -2144,3 +2148,179 @@ class RuntimeIdentityR3Test(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertRegex(str(errors[0]), 'discovery context changed')
         self.assertEqual(controller.get_robot_info(.1).runtime_id, 12)
+
+
+_BSAMPLE_ROSTER_VERSION = 2
+_BSAMPLE_LAYOUT_FINGERPRINT = (1 << 63) + 31
+_DRIFTED_LAYOUT_FINGERPRINT = _BSAMPLE_LAYOUT_FINGERPRINT + 1
+_ASAMPLE_LAYOUT_FINGERPRINT = 0xA5A11E
+_HANDSHAKE_PROPOSED_CLIENT_ID = 7
+_HANDSHAKE_CLIENT_ID = 9
+_HANDSHAKE_CONTROL_ID = 13
+_HANDSHAKE_GENERATION = 42
+_HANDSHAKE_RUNTIME_ID = 11
+_HANDSHAKE_TIMEOUT_S = 0.1
+_LIFECYCLE_OPS = [ControlOperation.PREPARE, ControlOperation.COMMIT, ControlOperation.CANCEL]
+
+
+class LayoutFingerprintHandshakeTest(unittest.TestCase):
+    @staticmethod
+    def _layout_reply(roster_version: int, layout_fingerprint: int, *, runtime_id: int = _HANDSHAKE_RUNTIME_ID):
+        reply = robot_info_reply()
+        body = replace(reply.info.body, roster_version=roster_version, layout_fingerprint=layout_fingerprint)
+        return replace(reply, runtime_id=runtime_id, info=replace(reply.info, body=body))
+
+    @staticmethod
+    def _attach_accepting_server(transport, *, action: str, runtime_id: int = _HANDSHAKE_RUNTIME_ID):
+        seq = [0]
+
+        def on_publish(topic, request):
+            if topic != CONTROL_REQUEST_TOPIC:
+                return
+            transport.emit(CONTROL_ACK_TOPIC, ControlAck(
+                request_id=request.request_id, operation=request.operation, accepted=True,
+                client_id=_HANDSHAKE_CLIENT_ID, control_id=_HANDSHAKE_CONTROL_ID, runtime_id=runtime_id,
+            ))
+            if request.operation == ControlOperation.COMMIT:
+                seq[0] += 1
+                transport.emit(CONTROL_STATUS_TOPIC, ControlStatus(
+                    status_seq=seq[0], current_action=action, phase=ExternalPhase.RUNNING,
+                    client_id=_HANDSHAKE_CLIENT_ID, control_id=_HANDSHAKE_CONTROL_ID,
+                    generation=_HANDSHAKE_GENERATION, runtime_id=runtime_id,
+                ))
+            elif request.operation == ControlOperation.CANCEL:
+                seq[0] += 1
+                transport.emit(CONTROL_STATUS_TOPIC, ControlStatus(
+                    status_seq=seq[0], current_action='PASSIVE', phase=ExternalPhase.IDLE,
+                    client_id=0, control_id=0, generation=0, runtime_id=runtime_id,
+                ))
+
+        transport.on_publish = on_publish
+
+    def test_bsample_handshake_echoes_layout_fingerprint_for_external_and_pull_controllers(self):
+        reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, _BSAMPLE_LAYOUT_FINGERPRINT)
+        for cls, action in itertools.product((ExternalController, PullController), ('EXTERNAL', 'HUMANOID_TELEOP')):
+            with self.subTest(controller=cls.__name__, action=action):
+                transport = FakeTransport()
+                transport.poll_control_status = lambda: None
+                transport.get_robot_info = lambda _timeout: reply
+                controller = cls(client_id=_HANDSHAKE_PROPOSED_CLIENT_ID, _transport=transport)
+                self.addCleanup(controller.close)
+                self.assertIsNone(controller.body_info)
+                controller.get_robot_info(_HANDSHAKE_TIMEOUT_S)
+                self.assertIsNotNone(controller.body_info)
+                self.assertEqual(controller.body_info.layout_fingerprint, _BSAMPLE_LAYOUT_FINGERPRINT)
+                self._attach_accepting_server(transport, action=action)
+                status = controller.enter_control(action, _HANDSHAKE_TIMEOUT_S)
+                self.assertEqual(status.phase, ExternalPhase.RUNNING)
+                exit_status = controller.exit_control(_HANDSHAKE_TIMEOUT_S)
+                self.assertEqual(exit_status.phase, ExternalPhase.IDLE)
+                requests = [msg for topic, msg in transport.published if topic == CONTROL_REQUEST_TOPIC]
+                self.assertEqual([req.operation for req in requests], _LIFECYCLE_OPS)
+                self.assertEqual(
+                    [req.layout_fingerprint for req in requests],
+                    [_BSAMPLE_LAYOUT_FINGERPRINT] * len(_LIFECYCLE_OPS),
+                )
+
+    def test_asample_legacy_and_fingerprinted_handshake_remain_compatible(self):
+        for fingerprint in (0, _ASAMPLE_LAYOUT_FINGERPRINT):
+            with self.subTest(fingerprint=fingerprint):
+                reply = self._layout_reply(LEGACY_BODY_ROSTER_VERSION, fingerprint)
+                transport = FakeTransport()
+                transport.get_robot_info = lambda _timeout: reply
+                controller = ExternalController(client_id=_HANDSHAKE_PROPOSED_CLIENT_ID, _transport=transport)
+                self.addCleanup(controller.close)
+                controller.get_robot_info(_HANDSHAKE_TIMEOUT_S)
+                self._attach_accepting_server(transport, action='EXTERNAL')
+                self.assertEqual(controller.enter_external(_HANDSHAKE_TIMEOUT_S).phase, ExternalPhase.RUNNING)
+                self.assertEqual(controller.exit_external(_HANDSHAKE_TIMEOUT_S).phase, ExternalPhase.IDLE)
+                requests = [msg for topic, msg in transport.published if topic == CONTROL_REQUEST_TOPIC]
+                self.assertEqual([req.operation for req in requests], _LIFECYCLE_OPS)
+                self.assertEqual([req.layout_fingerprint for req in requests], [fingerprint] * len(_LIFECYCLE_OPS))
+
+    def test_layout_fingerprint_fail_closed_zero_drift_and_publish_guard(self):
+        # (a) Non-legacy roster_version > 1 with layout_fingerprint == 0 fails before _prepare_body_output().
+        zero_reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, 0)
+        transport = FakeTransport()
+        transport.get_robot_info = lambda _timeout: zero_reply
+        transport._prepare_body_output = mock.Mock(side_effect=AssertionError('must fail before prepare'))
+        controller = ExternalController(client_id=_HANDSHAKE_PROPOSED_CLIENT_ID, _transport=transport)
+        self.addCleanup(controller.close)
+        controller.get_robot_info(_HANDSHAKE_TIMEOUT_S)
+        with self.assertRaisesRegex(ExternalControlError, 'requires a nonzero layout_fingerprint'):
+            controller.enter_external(_HANDSHAKE_TIMEOUT_S)
+        transport._prepare_body_output.assert_not_called()
+        self.assertEqual(transport.published, [])
+        self.assertIsNone(controller._request_id)
+
+        # (b) Same runtime_id rediscovery with drifted layout_fingerprint retires the connection.
+        first_reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, _BSAMPLE_LAYOUT_FINGERPRINT)
+        drifted_reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, _DRIFTED_LAYOUT_FINGERPRINT)
+        drift_transport = FakeTransport()
+        drift_transport.get_robot_info = lambda _timeout: first_reply
+        drift_controller = ExternalController(client_id=_HANDSHAKE_PROPOSED_CLIENT_ID, _transport=drift_transport)
+        self.addCleanup(drift_controller.close)
+        drift_controller.get_robot_info(_HANDSHAKE_TIMEOUT_S)
+        drift_transport.get_robot_info = lambda _timeout: drifted_reply
+        with self.assertRaisesRegex(ValueError, 'runtime changed'):
+            drift_controller.get_robot_info(_HANDSHAKE_TIMEOUT_S)
+        self.assertTrue(drift_controller._runtime_binding.poisoned)
+
+        # (c) _publish_control guard rejects a ControlRequest with mismatched layout_fingerprint.
+        guard_transport = FakeTransport()
+        guard_transport.get_robot_info = lambda _timeout: first_reply
+        guard_controller = ExternalController(client_id=_HANDSHAKE_PROPOSED_CLIENT_ID, _transport=guard_transport)
+        self.addCleanup(guard_controller.close)
+        guard_controller.get_robot_info(_HANDSHAKE_TIMEOUT_S)
+        guard_controller._request_id = 'guard-req'
+        guard_controller._request_action = 'EXTERNAL'
+        guard_controller._expected_ack = ControlOperation.PREPARE
+        mismatched = replace(
+            guard_controller._request(ControlOperation.PREPARE),
+            layout_fingerprint=_DRIFTED_LAYOUT_FINGERPRINT,
+        )
+        with self.assertRaisesRegex(NotRunningError, 'body layout identity changed before encoding'):
+            guard_controller._publish_control(mismatched)
+        self.assertEqual(guard_transport.published, [])
+
+    def test_layout_mismatch_error_code_reports_diagnostic_and_cancels_on_commit_reject(self):
+        server_reason = 'body layout fingerprint missing or different from startup'
+        reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, _BSAMPLE_LAYOUT_FINGERPRINT)
+        for reject_op in (ControlOperation.PREPARE, ControlOperation.COMMIT):
+            with self.subTest(reject_op=reject_op):
+                transport = FakeTransport()
+                transport.get_robot_info = lambda _timeout: reply
+                controller = ExternalController(client_id=_HANDSHAKE_PROPOSED_CLIENT_ID, _transport=transport)
+                self.addCleanup(controller.close)
+                controller.get_robot_info(_HANDSHAKE_TIMEOUT_S)
+
+                def on_publish(topic, request):
+                    if topic != CONTROL_REQUEST_TOPIC:
+                        return
+                    if request.operation == reject_op:
+                        transport.emit(CONTROL_ACK_TOPIC, ControlAck(
+                            request_id=request.request_id, operation=request.operation, accepted=False,
+                            error_code=CONTROL_ERROR_LAYOUT_MISMATCH, reason=server_reason,
+                            client_id=_HANDSHAKE_CLIENT_ID, control_id=request.control_id,
+                            runtime_id=_HANDSHAKE_RUNTIME_ID,
+                        ))
+                        return
+                    transport.emit(CONTROL_ACK_TOPIC, ControlAck(
+                        request_id=request.request_id, operation=request.operation, accepted=True,
+                        client_id=_HANDSHAKE_CLIENT_ID, control_id=_HANDSHAKE_CONTROL_ID,
+                        runtime_id=_HANDSHAKE_RUNTIME_ID,
+                    ))
+
+                transport.on_publish = on_publish
+                with self.assertRaises(ControlRejectedError) as raised:
+                    controller.enter_external(_HANDSHAKE_TIMEOUT_S)
+                message = str(raised.exception)
+                self.assertIn('layout_fingerprint', message)
+                self.assertIn(str(CONTROL_ERROR_LAYOUT_MISMATCH), message)
+                self.assertIn(server_reason, message)
+                requests = [msg for topic, msg in transport.published if topic == CONTROL_REQUEST_TOPIC]
+                expected_ops = _LIFECYCLE_OPS if reject_op == ControlOperation.COMMIT else [
+                    ControlOperation.PREPARE, ControlOperation.CANCEL,
+                ]
+                self.assertEqual([req.operation for req in requests], expected_ops)
+                self.assertEqual(requests[-1].layout_fingerprint, _BSAMPLE_LAYOUT_FINGERPRINT)

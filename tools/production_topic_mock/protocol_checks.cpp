@@ -12,6 +12,10 @@ static_assert(std::is_same_v<
               decltype(Request::version),
               decltype(std::declval<const locomotion_sdk::ControlRequest &>()
                            .protocol_version())>);
+static_assert(std::is_same_v<
+              decltype(Request::layout_fingerprint),
+              decltype(std::declval<const locomotion_sdk::ControlRequest &>()
+                           .layout_fingerprint())>);
 int main() {
   aorta_contract::ValidateGroupLength(
       std::string(aorta_contract::MAX_GROUP_LEN, 'a'));
@@ -267,4 +271,91 @@ int main() {
   assert(!shared.AcceptEE(ec,1207,211));
   tr.side = 1;
   assert(!shared.SetTouch(tr,1208).success);
+
+  // B-sample ControlRequest.layout_fingerprint wire roundtrip and handshake.
+  constexpr uint64_t kHighBitLayoutFingerprint = (uint64_t{1} << 63) + 17;
+  constexpr uint64_t kWrongLayoutFingerprint = kHighBitLayoutFingerprint + 1;
+  constexpr uint64_t kBsampleRuntimeId = 200;
+  constexpr uint64_t kBsampleClientId = 7;
+  constexpr uint64_t kStreamTimeoutNs = 100;
+  constexpr uint64_t kPrepareTimeoutNs = 50;
+  constexpr uint32_t kProtocolVersion = 4;
+  constexpr int kControlOpCommit = 2;
+  constexpr int kPhaseIdle = 0;
+  constexpr int kPhaseArmed = 2;
+  constexpr int kPhaseRunning = 4;
+  constexpr uint64_t kFirstCheckNs = 2000;
+  {
+    locomotion_sdk::ControlRequestT wire;
+    wire.protocol_version = kProtocolVersion;
+    wire.operation = locomotion_sdk::ControlOperation_PREPARE;
+    wire.request_id = "bsample-layout-req";
+    wire.client_id = kBsampleClientId;
+    wire.runtime_id = kBsampleRuntimeId;
+    wire.action_name = "EXTERNAL";
+    wire.layout_fingerprint = kHighBitLayoutFingerprint;
+    flatbuffers::FlatBufferBuilder builder;
+    builder.Finish(locomotion_sdk::ControlRequest::Pack(builder, &wire));
+    const std::vector<uint8_t> bytes(
+        builder.GetBufferPointer(),
+        builder.GetBufferPointer() + builder.GetSize());
+    const auto decoded = DecodeRequest(bytes);
+    assert(decoded.layout_fingerprint == kHighBitLayoutFingerprint);
+
+    Protocol bsample(kBsampleRuntimeId, kStreamTimeoutNs, kPrepareTimeoutNs, 0,
+                     kHighBitLayoutFingerprint);
+    uint64_t check_ns = kFirstCheckNs;
+    auto missing_fp = decoded;
+    missing_fp.layout_fingerprint = 0;
+    const auto missing_prep = bsample.RequestControl(missing_fp, check_ns++);
+    assert(!missing_prep.accepted &&
+           missing_prep.error == kControlErrorLayoutMismatch);
+    assert(bsample.status().phase == kPhaseIdle);
+
+    auto wrong_fp = decoded;
+    wrong_fp.layout_fingerprint = kWrongLayoutFingerprint;
+    const auto wrong_prep = bsample.RequestControl(wrong_fp, check_ns++);
+    assert(!wrong_prep.accepted &&
+           wrong_prep.error == kControlErrorLayoutMismatch);
+    assert(bsample.status().phase == kPhaseIdle);
+
+    const auto ok_prep = bsample.RequestControl(decoded, check_ns++);
+    assert(ok_prep.accepted && ok_prep.control_id != 0);
+    assert(bsample.status().phase == kPhaseArmed);
+
+    Request commit{kProtocolVersion, kControlOpCommit, decoded.request_id,
+                   "EXTERNAL", kBsampleClientId, ok_prep.control_id,
+                   kBsampleRuntimeId, 0};
+    assert(bsample.RequestControl(commit, check_ns++).error ==
+           kControlErrorLayoutMismatch);
+    assert(bsample.status().phase == kPhaseArmed);
+    commit.layout_fingerprint = kWrongLayoutFingerprint;
+    assert(bsample.RequestControl(commit, check_ns++).error ==
+           kControlErrorLayoutMismatch);
+    assert(bsample.status().phase == kPhaseArmed);
+    commit.layout_fingerprint = kHighBitLayoutFingerprint;
+    assert(bsample.RequestControl(commit, check_ns++).accepted);
+    assert(bsample.status().phase == kPhaseRunning);
+
+    // CANCEL is exempt from layout_fingerprint mismatch so safe exit works.
+    Request cancel_zero{kProtocolVersion, kControlOpCancel, decoded.request_id,
+                        "EXTERNAL", kBsampleClientId, ok_prep.control_id,
+                        kBsampleRuntimeId, 0};
+    assert(bsample.RequestControl(cancel_zero, check_ns++).accepted);
+    assert(bsample.status().phase == kPhaseIdle);
+
+    // Second cycle: matching layout_fingerprint through PREPARE/COMMIT/CANCEL.
+    auto second_prep = decoded;
+    second_prep.request_id = "bsample-layout-req-2";
+    const auto prep2 = bsample.RequestControl(second_prep, check_ns++);
+    assert(prep2.accepted);
+    Request commit2{kProtocolVersion, kControlOpCommit, second_prep.request_id,
+                    "EXTERNAL", kBsampleClientId, prep2.control_id,
+                    kBsampleRuntimeId, kHighBitLayoutFingerprint};
+    assert(bsample.RequestControl(commit2, check_ns++).accepted);
+    Request cancel_match = commit2;
+    cancel_match.operation = kControlOpCancel;
+    assert(bsample.RequestControl(cancel_match, check_ns++).accepted);
+    assert(bsample.status().phase == kPhaseIdle);
+  }
 }

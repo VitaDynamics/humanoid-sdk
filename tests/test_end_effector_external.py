@@ -16,7 +16,16 @@ import unittest
 from unittest.mock import Mock, PropertyMock, patch
 
 from examples.end_effector import end_effector_external as demo
-from locomotion_aorta import BODY_CMD_TOPIC, ExternalPhase
+from locomotion_aorta import (
+    BODY_CMD_TOPIC,
+    CONTROL_ACK_TOPIC,
+    CONTROL_REQUEST_TOPIC,
+    ControlAck,
+    ControlOperation,
+    ExternalPhase,
+)
+from locomotion_aorta.types import CONTROL_ERROR_LAYOUT_MISMATCH
+from locomotion_aorta._policy_state import ASAMPLE_BODY_JOINT_NAMES
 from locomotion_aorta import _end_effector_codec as codec
 from locomotion_aorta.end_effector_types import (
     CommandKey, ControlMode, DeviceModel, EndEffectorSubmission,
@@ -170,6 +179,75 @@ class EndEffectorExampleTest(unittest.TestCase):
         self.assertEqual(c.command_count,0)
         c.wait_state.assert_not_called(); c.get_robot_info.assert_called_once()
         self.assertEqual(c.calls.count('exit_external'),1)
+
+    def test_bsample_ee_only_prepare_commit_cancel_echoes_layout_fingerprint(self):
+        bsample_roster_version = 2
+        bsample_fingerprint = 0xB5A11E0000000001
+        waist_slots = slice(13, 15)
+        left_wrist_slots = slice(19, 22)
+        right_wrist_slots = slice(26, 29)
+        mock_client_id = 9
+        info_timeout_s = 0.1
+        expected_ops = [ControlOperation.PREPARE, ControlOperation.COMMIT, ControlOperation.CANCEL]
+
+        bsample_names = list(ASAMPLE_BODY_JOINT_NAMES)
+        bsample_names[waist_slots] = ['waist_roll_joint', 'waist_pitch_joint']
+        bsample_names[left_wrist_slots] = [
+            'left_wrist_yaw_joint', 'left_wrist_pitch_joint', 'left_wrist_roll_joint',
+        ]
+        bsample_names[right_wrist_slots] = [
+            'right_wrist_yaw_joint', 'right_wrist_pitch_joint', 'right_wrist_roll_joint',
+        ]
+
+        c = self.controller()
+        c.wait_state = Mock(side_effect=AssertionError('Body read'))
+        base_reply = c.transport.get_robot_info(info_timeout_s)
+        bsample_body = replace(
+            base_reply.info.body,
+            roster_version=bsample_roster_version,
+            joint_names=tuple(bsample_names),
+            layout_fingerprint=bsample_fingerprint,
+        )
+        bsample_reply = replace(base_reply, info=replace(base_reply.info, body=bsample_body))
+        c.transport.get_robot_info = lambda _timeout: bsample_reply
+
+        original_on_publish = c.transport.on_publish
+        control_requests = []
+
+        def strict_bsample_server(topic, message):
+            if topic == CONTROL_REQUEST_TOPIC:
+                control_requests.append(message)
+                if message.operation != ControlOperation.CANCEL and message.layout_fingerprint != bsample_fingerprint:
+                    c.transport.emit(
+                        CONTROL_ACK_TOPIC,
+                        ControlAck(
+                            request_id=message.request_id,
+                            operation=message.operation,
+                            accepted=False,
+                            error_code=CONTROL_ERROR_LAYOUT_MISMATCH,
+                            reason='body layout fingerprint missing or different from startup',
+                            client_id=mock_client_id,
+                            control_id=message.control_id,
+                            runtime_id=bsample_reply.runtime_id,
+                        ),
+                    )
+                    return
+            original_on_publish(topic, message)
+
+        c.transport.on_publish = strict_bsample_server
+        hand = Endpoint(c, 'right', hand=True)
+        self.run_case(c, [hand], body_enabled=False)
+
+        self.assertIsNotNone(c.controller.body_info)
+        self.assertEqual(c.controller.body_info.layout_fingerprint, bsample_fingerprint)
+        self.assertEqual([req.operation for req in control_requests], expected_ops)
+        self.assertEqual([req.layout_fingerprint for req in control_requests],
+                         [bsample_fingerprint] * len(expected_ops))
+        self.assertTrue(hand.commands)
+        self.assertEqual(c.command_count, 0)
+        c.wait_state.assert_not_called()
+        self.assertEqual(c.calls.count('enter_external'), 1)
+        self.assertEqual(c.calls.count('exit_external'), 1)
 
     def test_timeout_hold_remains_allowed_only_without_body_output(self):
         for body_enabled in (False, True):

@@ -19,6 +19,7 @@ BODY_SLOTS = 31
 BODY_CMD_PROTOCOL_VERSION = 3
 BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION = 4
 BODY_STATE_PROTOCOL_VERSION = 3
+LEGACY_BODY_ROSTER_VERSION = 1
 
 _BODY_FIELD_Q = 1 << 0
 _BODY_FIELD_DQ = 1 << 1
@@ -153,6 +154,11 @@ class BodyInfo:
     joint_names: tuple[str, ...]
     joints: tuple[BodyJointCapability, ...]
     motor_identities: tuple[BodyMotorIdentity, ...]
+    layout_fingerprint: int = 0
+
+    def __post_init__(self) -> None:
+        if type(self.layout_fingerprint) is not int or not 0 <= self.layout_fingerprint < 2**64:
+            raise ValueError('layout_fingerprint must be uint64')
 
 @dataclass(frozen=True, slots=True)
 class EndEffectorCapability:

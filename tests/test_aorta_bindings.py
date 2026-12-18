@@ -1,4 +1,5 @@
 import importlib
+import itertools
 import unittest
 from unittest import mock
 
@@ -16,7 +17,39 @@ from locomotion_aorta import (
 )
 
 
+_HIGH_BIT_LAYOUT_FINGERPRINT = (1 << 63) + 17
+_MAX_UINT64 = (1 << 64) - 1
+_TEST_CLIENT_ID = 9
+_TEST_CONTROL_ID = 13
+_TEST_RUNTIME_ID = 11
+
+
 class AortaBindingContractTest(unittest.TestCase):
+    def test_real_control_codec_preserves_high_bit_layout_fingerprint(self):
+        import flatbuffers
+
+        bindings = transport_module._load_aorta_bindings()
+        fingerprints = (0, 1, _HIGH_BIT_LAYOUT_FINGERPRINT, _MAX_UINT64)
+        cases = itertools.product(('EXTERNAL', 'HUMANOID_TELEOP'), ControlOperation, fingerprints)
+        for action, operation, fingerprint in cases:
+            control_id = 0 if operation == ControlOperation.PREPARE else _TEST_CONTROL_ID
+            with self.subTest(action=action, operation=operation, fingerprint=fingerprint):
+                request = ControlRequest(
+                    request_id='layout-fp-request',
+                    client_id=_TEST_CLIENT_ID,
+                    operation=operation,
+                    action_name=action,
+                    control_id=control_id,
+                    runtime_id=_TEST_RUNTIME_ID,
+                    layout_fingerprint=fingerprint,
+                )
+                builder = flatbuffers.Builder(256)
+                builder.Finish(transport_module._fill_control_request(bindings, request, builder, 0))
+                view = bindings.control_request_module.ControlRequest.GetRootAs(builder.Output())
+                self.assertEqual(view.ActionName(), action.encode())
+                self.assertEqual(view.LayoutFingerprint(), fingerprint)
+                self.assertEqual(view.RuntimeId(), _TEST_RUNTIME_ID)
+
     def test_real_control_codec_preserves_both_bound_actions_for_every_operation(self):
         import flatbuffers
 
@@ -43,6 +76,7 @@ class AortaBindingContractTest(unittest.TestCase):
             "aorta",
             "lowlevel.BodyState",
             "lowlevel.BodyCmd",
+            "lowlevel.BodyInfo",
             "locomotion_sdk.ControlRequest",
             "locomotion_sdk.ControlAck",
             "locomotion_sdk.ControlStatus",
@@ -73,6 +107,9 @@ class AortaBindingContractTest(unittest.TestCase):
                 "InputStateId", "InputStateTsRealUs", "Action", "RootQuat",
                 "RuntimeId", "ControlId", "TsClientCreatedUs", "TsClientSendUs",
             ),
+            "lowlevel.BodyInfo": (
+                "LayoutFingerprint",
+            ),
             "locomotion_sdk.ControlRequest": (
                 "ProtocolVersion",
                 "Operation",
@@ -81,6 +118,7 @@ class AortaBindingContractTest(unittest.TestCase):
                 "ActionName",
                 "ControlId",
                 "RuntimeId",
+                "LayoutFingerprint",
             ),
             "locomotion_sdk.ControlAck": (
                 "ProtocolVersion",
@@ -142,6 +180,23 @@ class AortaBindingContractTest(unittest.TestCase):
                                         'BodyState.RuntimeId'):
                 transport_module.create_aorta_transport(node_name='binding-test', group='default')
             node.assert_not_called()
+
+    def test_missing_layout_fingerprint_binding_fails_before_node_creation(self):
+        import aorta
+        import locomotion_sdk.ControlRequest as wire_request_module
+        from lowlevel.BodyInfo import BodyInfo
+        cases = (
+            (wire_request_module.ControlRequest, 'LayoutFingerprint', 'ControlRequest.LayoutFingerprint'),
+            (wire_request_module, 'ControlRequestAddLayoutFingerprint', 'ControlRequestAddLayoutFingerprint'),
+            (BodyInfo, 'LayoutFingerprint', 'BodyInfo.LayoutFingerprint'),
+        )
+        for target, attr, expected in cases:
+            with self.subTest(missing=expected), \
+                 mock.patch.object(target, attr, None), \
+                 mock.patch.object(aorta, 'Node') as node:
+                with self.assertRaisesRegex(transport_module.AortaBindingsUnavailableError, expected):
+                    transport_module.create_aorta_transport(node_name='binding-test', group='default')
+                node.assert_not_called()
 
     def test_retired_control_lease_accessor_fails_before_node_creation(self):
         import aorta
@@ -255,7 +310,11 @@ class R3ControlIdentityBindingTest(unittest.TestCase):
         for changes in ({'client_id': True}, {'client_id': 0}, {'client_id': -1},
                         {'client_id': 1 << 64}, {'control_id': True},
                         {'control_id': 0}, {'control_id': 1 << 64},
-                        {'runtime_id': None}, {'runtime_id': 0}):
+                        {'runtime_id': None}, {'runtime_id': 0},
+                        {'layout_fingerprint': True}, {'layout_fingerprint': False},
+                        {'layout_fingerprint': -1}, {'layout_fingerprint': 1 << 64},
+                        {'layout_fingerprint': None}, {'layout_fingerprint': '1'},
+                        {'layout_fingerprint': 1.5}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 transport_module._fill_control_request(
                     bindings, replace(valid, **changes), flatbuffers.Builder(256), 0)
