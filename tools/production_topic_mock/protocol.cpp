@@ -27,7 +27,7 @@ Request DecodeRequest(const std::vector<uint8_t>& bytes) {
           static_cast<int>(r->operation()),
           str(r->request_id()),
           str(r->action_name()), r->client_id(), r->control_id(),
-          r->runtime_id()};
+          r->runtime_id(), r->layout_fingerprint()};
 }
 }  // namespace production_mock
 #elif defined(PRODUCTION_MOCK_ACK_CODEC)
@@ -202,11 +202,13 @@ uint64_t NextApplyTick(uint64_t accepted_wall_ns, uint64_t period_ns) {
   return accepted_wall_ns + delta;
 }
 Protocol::Protocol(uint64_t seed, uint64_t stream_timeout,
-                   uint64_t prepare_timeout, int reject_operation)
+                   uint64_t prepare_timeout, int reject_operation,
+                   uint64_t expected_layout_fingerprint)
     : runtime_id_(seed), generation_(seed),
       command_timeout_ns_(stream_timeout),
       prepare_timeout_ns_(prepare_timeout),
-      reject_operation_(reject_operation) {
+      reject_operation_(reject_operation),
+      expected_layout_fingerprint_(expected_layout_fingerprint) {
   if (!seed || !stream_timeout || !prepare_timeout)
     throw std::invalid_argument("nonzero generation/timeouts required");
   output_.runtime = runtime_id_;
@@ -257,6 +259,12 @@ Ack Protocol::RequestControl(const Request& r, uint64_t now) {
     return Reply(r, 1002, "invalid request identity/operation");
   if (r.action != "EXTERNAL")
     return Reply(r, 1003, "only EXTERNAL is simulated");
+  if (expected_layout_fingerprint_ != 0 &&
+      r.operation != kControlOpCancel &&
+      r.layout_fingerprint != expected_layout_fingerprint_) {
+    return Reply(r, kControlErrorLayoutMismatch,
+                 "body layout fingerprint missing or different from startup");
+  }
   if (r.operation == reject_operation_)
     return Reply(r, 1003, "scripted rejection");
   if (r.operation == 1) {

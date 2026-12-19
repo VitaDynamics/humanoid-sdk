@@ -1,7 +1,7 @@
 {
-  "schema_commit": "2731d25df2dc37409e9a64564010b50a5953ce72",
-  "schema_tree": "bba8d5c2355b2073272e0328a0fb7dc5be62e952",
-  "source": "Schema run 45163021593 native artifact 14814705906; canonical native headers retained once in body_cmd_vendor and verified byte-identical.",
+  "schema_commit": "0ef29fc4b4904d893bd2fc28d1036b2369f0f642",
+  "schema_tree": "d80e41d17a4cde3c32983be772eb1cd89cb17f83",
+  "source": "Schema run 50290192918 native artifact 17224317732; canonical native headers retained once in body_cmd_vendor and verified byte-identical.",
   "headers_sha256": {
     "message/schemas/topic/lowlevel/end_effector_cmd_generated.h": "16e6fd73fc042d401d6f2d7262fe0c68d51473ec216609931adb680a165b720a",
     "message/schemas/topic/lowlevel/end_effector_state_generated.h": "2da833cd17d1e74c318ff8ca91b8ea826679e5428aaddfe60c1d69198b133a7a",
@@ -17,8 +17,8 @@
     "message/schemas/system/aorta_base_generated.h": "fde3ee3fad85501632552fe45abdb4793dc0b2995c1ce06db62d7ab2487a3be6"
   },
   "flatbuffers_version": "25.12.19",
-  "wheel_version": "0.1.7",
-  "wheel_sha256": "c42f209deb5f0aca55265a68d56a60204b6beace5c2a3ecbf2c9f217a7f354ec",
-  "binding_note": "All 29 public BFBS hashes and all 44 retained generated C++ headers are unchanged. Official Aorta 2026.11.23 supplies the native header and RX APIs; SDK/IPC/device evidence is recorded separately.",
-  "native_provenance_sha256": "8a29e2e027f56b848745b22a500c36941879805d6eef1f45f75abecffb89ecfc"
+  "wheel_version": "0.1.8",
+  "wheel_sha256": "5263fbddda7ecc7f47f091d6cc6de198b66e5f9e6c83e6240255f62b620d09a5",
+  "binding_note": "All end-effector BFBS hashes and retained end-effector C++ headers are unchanged from 0.1.7; 6 body/control/robot_info roots moved to humanoid-msgs-0.1.8 (schema 0ef29fc4b490). Official Aorta 2026.11.23 supplies the native header and RX APIs; SDK/IPC/device evidence is recorded separately.",
+  "native_provenance_sha256": "ca3e672b49d2ed025b697f766a94107605e1ac932011bc68ccc8c52381ea8e6d"
 }

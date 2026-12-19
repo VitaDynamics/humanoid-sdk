@@ -45,6 +45,7 @@ struct ControlRequestMsg {
   std::optional<std::string> action_name;
   std::optional<std::uint64_t> control_id;
   std::optional<std::uint64_t> runtime_id;
+  std::optional<std::uint64_t> layout_fingerprint;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_LOCOMOTION_SDK_CONTROLREQUESTMSG_DEFINED
 
@@ -151,6 +152,9 @@ inline flatbuffers::Offset<locomotion_sdk::ControlRequest> BuildControlRequestTy
   }
   if (msg.runtime_id.has_value()) {
     root_builder.add_runtime_id(msg.runtime_id.value());
+  }
+  if (msg.layout_fingerprint.has_value()) {
+    root_builder.add_layout_fingerprint(msg.layout_fingerprint.value());
   }
   return root_builder.Finish();
 }
