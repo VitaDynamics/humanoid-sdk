@@ -385,9 +385,41 @@ def output_ready(state):
             state.output_allowed and state.inhibit_reason == InhibitReason.NONE)
 
 
-def position_target(info, positions, *, unit, vel_limit=None, torque=None, current=None):
+def _current_only_target(info, current):
+    n = len(info.axis_names)
+    if current is None or len(current) != n:
+        raise ValueError('current-only target requires a per-axis current sequence of length N')
+    modes, fields, values = [], [], []
+    for item in current:
+        if item is None:
+            modes.append(ControlMode.POSITION)
+            fields.append(0)
+            values.append(0.0)
+        else:
+            modes.append(ControlMode.CURRENT)
+            fields.append(Field.CURRENT)
+            values.append(item)
+    return codec.prepare_target(
+        info, EndEffectorTarget(tuple(modes), tuple(fields), current=tuple(values)))
+
+
+def _select_position_mode(support, *, needs_force):
+    if needs_force:
+        if support & (1 << ControlMode.POSITION_TORQUE):
+            return ControlMode.POSITION_TORQUE
+        return ControlMode.POSITION
+    if support & (1 << ControlMode.POSITION):
+        return ControlMode.POSITION
+    return ControlMode.POSITION_TORQUE
+
+
+def position_target(info, positions, *, unit=None, vel_limit=None, torque=None, current=None):
     """Use declared SI domains and capability columns; never clip or guess force."""
     codec.validate_info(info)
+    if positions is None:
+        if torque is not None or vel_limit is not None:
+            raise ValueError('ControlMode.CURRENT target forbids torque and vel_limit')
+        return _current_only_target(info, current)
     expected = PositionDomain.TOTAL_OPENING if unit == 'm' else PositionDomain.JOINT_ANGLE if unit == 'rad' else None
     if expected is None or any(domain != expected for domain in info.position_domain):
         raise ValueError('explicit position unit differs from actual capability domain')
@@ -397,8 +429,8 @@ def position_target(info, positions, *, unit, vel_limit=None, torque=None, curre
         # Keep the old angular demo's documented20deg/s default as float32.
         speed = 0.0 if unit == 'm' else _float32(math.radians(20.0))
         vel_limit = (speed,) * n
-    modes = tuple(ControlMode.POSITION_TORQUE if torque is not None or
-                  not support & (1 << ControlMode.POSITION) else ControlMode.POSITION
+    needs_force = torque is not None or current is not None
+    modes = tuple(_select_position_mode(support, needs_force=needs_force)
                   for support in info.supported_modes)
     fields = (Field.POS | (Field.VEL_LIMIT if vel_limit is not None else 0) |
               (Field.TAU if torque is not None else 0) |

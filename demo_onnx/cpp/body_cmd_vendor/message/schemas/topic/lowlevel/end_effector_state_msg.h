@@ -57,6 +57,12 @@ struct EndEffectorStateMsg {
   std::optional<bool> touch_enabled;
   std::optional<std::uint8_t> status_valid_mask;
   std::optional<std::vector<::lowlevel::ee::AxisState>> axes;
+  std::optional<std::vector<std::uint8_t>> motor_state;
+  std::optional<std::uint64_t> applied_session_id;
+  std::optional<std::uint64_t> applied_sequence;
+  std::optional<std::uint64_t> ts_first_output_us;
+  std::optional<bool> applied_key_valid;
+  std::optional<std::uint8_t> association_source_type;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_LOWLEVEL_EE_ENDEFFECTORSTATEMSG_DEFINED
 
@@ -159,6 +165,10 @@ inline flatbuffers::Offset<lowlevel::ee::EndEffectorState> BuildEndEffectorState
   if (msg.axes.has_value()) {
     axes_offset = builder.CreateVectorOfStructs(msg.axes.value());
   }
+  flatbuffers::Offset<flatbuffers::Vector<std::uint8_t>> motor_state_offset;
+  if (msg.motor_state.has_value()) {
+    motor_state_offset = builder.CreateVector(msg.motor_state.value().data(), msg.motor_state.value().size());
+  }
   ::lowlevel::ee::EndEffectorStateBuilder root_builder(builder);
   if (header.o != 0) {
     root_builder.add_aorta_header(header);
@@ -213,6 +223,24 @@ inline flatbuffers::Offset<lowlevel::ee::EndEffectorState> BuildEndEffectorState
   }
   if (axes_offset.o != 0) {
     root_builder.add_axes(axes_offset);
+  }
+  if (motor_state_offset.o != 0) {
+    root_builder.add_motor_state(motor_state_offset);
+  }
+  if (msg.applied_session_id.has_value()) {
+    root_builder.add_applied_session_id(msg.applied_session_id.value());
+  }
+  if (msg.applied_sequence.has_value()) {
+    root_builder.add_applied_sequence(msg.applied_sequence.value());
+  }
+  if (msg.ts_first_output_us.has_value()) {
+    root_builder.add_ts_first_output_us(msg.ts_first_output_us.value());
+  }
+  if (msg.applied_key_valid.has_value()) {
+    root_builder.add_applied_key_valid(msg.applied_key_valid.value());
+  }
+  if (msg.association_source_type.has_value()) {
+    root_builder.add_association_source_type(msg.association_source_type.value());
   }
   return root_builder.Finish();
 }

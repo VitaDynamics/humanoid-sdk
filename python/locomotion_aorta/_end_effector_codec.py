@@ -17,13 +17,17 @@ from .end_effector_types import (
     Field, InhibitReason, PositionDomain, RegionStamp,
     TorqueDomain, TouchPayloadType, TouchRegionInfo, EndEffectorSetTouchResponse,
     EndEffectorSubmission, SampleRef, SampleStream,
-    _SAMPLE_REF_VALID_MASK, _STATE_INHIBIT_REASON_VALID, _STATE_OUTPUT_ALLOWED_VALID,
+    _SAMPLE_REF_VALID_MASK, _STATE_INHIBIT_REASON_VALID,
+    _STATE_MOTOR_STATE_VALID, _STATE_OUTPUT_ALLOWED_VALID,
 )
 
 _COMMAND_FIELDS = Field.POS | Field.VEL | Field.VEL_LIMIT | Field.TAU | Field.CURRENT | Field.MODE
 _STATE_FIELDS = Field.POS | Field.VEL | Field.TAU | Field.CURRENT | Field.TEMPERATURE | Field.ERROR_CODE
 _LIMIT_FIELDS = Field.POS | Field.VEL | Field.VEL_LIMIT | Field.TAU | Field.CURRENT
 _KNOWN_FIELDS = _COMMAND_FIELDS | _STATE_FIELDS
+_SUPPORTED_MODES = (ControlMode.POSITION, ControlMode.POSITION_TORQUE, ControlMode.CURRENT)
+_POSITION_FORBIDDEN_FIELDS = Field.TAU | Field.CURRENT
+_CURRENT_FORBIDDEN_FIELDS = Field.POS | Field.VEL | Field.VEL_LIMIT | Field.TAU
 _LIMITS = (
     (Field.POS, 'pos_min', 'pos_max'), (Field.VEL, 'vel_min', 'vel_max'),
     (Field.VEL_LIMIT, None, 'vel_limit_max'), (Field.TAU, 'tau_min', 'tau_max'),
@@ -127,6 +131,7 @@ def _decode_state_python(view):
     if not axes:
         raise ValueError('EndEffectorState requires fixed axes')
     return _dto(view, EndEffectorState, runtime_id=_ref(view),
+                motor_state=_vector(view, 'motor_state'),
                 **{name: tuple(getattr(axis, _getter(name))() for axis in axes)
                    for name in _STATE_VECTORS})
 
@@ -317,6 +322,18 @@ def validate_state(info, state):
     if (state.status_valid_mask & permission_fields == permission_fields
             and state.output_allowed != (state.inhibit_reason == InhibitReason.NONE)):
         raise ValueError('inconsistent output permission snapshot')
+    if state.status_valid_mask & _STATE_MOTOR_STATE_VALID:
+        _tuple(state.motor_state, n, 'motor_state')
+        for value in state.motor_state:
+            _uint(value, 8, 'motor_state')
+    else:
+        _tuple(state.motor_state, 0, 'motor_state')
+    _uint_fields(state, (('applied_session_id', 64), ('applied_sequence', 64),
+                         ('ts_first_output_us', 64), ('association_source_type', 8)))
+    if type(state.applied_key_valid) is not bool:
+        raise ValueError('invalid boolean: applied_key_valid')
+    if state.applied_key_valid and not state.association_source_type:
+        raise ValueError('applied_key_valid requires nonzero association_source_type')
 
 
 def validate_touch(info, touch):
@@ -348,10 +365,14 @@ def prepare_target(info, target):
         _uint(mode, 16, 'mode'); _uint(mask, 32, 'command_fields')
         if mask and info.is_mock[i]:
             raise ValueError('target axis has no physical device')
-        if mode not in (ControlMode.POSITION, ControlMode.POSITION_TORQUE) or not info.supported_modes[i] & (1 << mode):
+        if mode not in _SUPPORTED_MODES or not info.supported_modes[i] & (1 << mode):
             raise ValueError('unsupported mode')
         if mask & ~_COMMAND_FIELDS or mask & ~info.supported_command_fields[i]:
             raise ValueError('unsupported command field')
+        if mode == ControlMode.CURRENT and (not (mask & Field.CURRENT) or (mask & _CURRENT_FORBIDDEN_FIELDS)):
+            raise ValueError('CURRENT mode requires Field.CURRENT and forbids position/velocity/torque fields')
+        if mode == ControlMode.POSITION and (mask & _POSITION_FORBIDDEN_FIELDS):
+            raise ValueError('POSITION mode forbids torque/current fields')
     columns = {}
     for name, bit in _COMMAND_COLUMNS:
         values = getattr(target, name)

@@ -31,7 +31,8 @@ from locomotion_aorta import _end_effector_codec as codec
 from locomotion_aorta.end_effector import EndEffectorClient, TouchSetError
 from locomotion_aorta import end_effector
 from locomotion_aorta.end_effector_types import (
-    CommandKey, Field, SampleRef, SampleStream, ServiceStatus, TouchSetReason,
+    AxisMotorState, CommandKey, Field, SampleRef, SampleStream, ServiceStatus,
+    TouchSetReason, _STATE_MOTOR_STATE_VALID,
 )
 
 
@@ -1987,6 +1988,66 @@ class EndEffectorClientTest(unittest.TestCase):
             self.assertEqual(seen, [accepted])
             self.assertTrue(any(topic.endswith('/touch') for topic in node.subscriptions))
             rpc.assert_not_called()
+
+    def test_same_sample_motor_state_and_applied_key_evolution_rules(self):
+        harness, node = self.harness()
+        client = self.client(harness, node, feedback=False)
+        confirm_info(client, node, info_object(n=2))
+        first = state_object(n=2, sample=5)
+        first.tsStatePubUs = 1000
+        first.statusValidMask = 15 | _STATE_MOTOR_STATE_VALID
+        first.motorState = [AxisMotorState.RUNNING, AxisMotorState.IDLE]
+        first.appliedSessionId = 42
+        first.appliedSequence = 3
+        first.tsFirstOutputUs = 950
+        first.appliedKeyValid = True
+        first.associationSourceType = 1
+        node.emit('left', 'state', first)
+        self.assertTrue(client.state.applied_key_valid)
+        self.assertEqual(client.state.motor_state, (AxisMotorState.RUNNING, AxisMotorState.IDLE))
+
+        # Same state_id with strictly newer ts_state_pub_us may clear applied_* (e.g. Plan A disarm).
+        disarmed = state_object(n=2, sample=5)
+        disarmed.tsStatePubUs = 1010
+        disarmed.statusValidMask = 15 | _STATE_MOTOR_STATE_VALID
+        disarmed.motorState = [AxisMotorState.RUNNING, AxisMotorState.IDLE]
+        disarmed.appliedKeyValid = False
+        disarmed.appliedSessionId = disarmed.appliedSequence = disarmed.tsFirstOutputUs = 0
+        disarmed.associationSourceType = 0
+        node.emit('left', 'state', disarmed)
+        self.assertFalse(client.state.applied_key_valid)
+        self.assertEqual(client.state.ts_first_output_us, 0)
+
+        # Revoking motor_state validity bit4 on the same sample is allowed.
+        revoked = state_object(n=2, sample=5)
+        revoked.tsStatePubUs = 1020
+        revoked.statusValidMask = 15
+        revoked.motorState = []
+        node.emit('left', 'state', revoked)
+        self.assertEqual(client.state.motor_state, ())
+
+        # Restoring bit4 on the same state_id is rejected.
+        restored = state_object(n=2, sample=5)
+        restored.tsStatePubUs = 1030
+        restored.statusValidMask = 15 | _STATE_MOTOR_STATE_VALID
+        restored.motorState = [AxisMotorState.RUNNING, AxisMotorState.IDLE]
+        node.emit('left', 'state', restored)
+        with self.assertRaisesRegex(ValueError, 'invalid EE state'):
+            _ = client.state
+
+        # Mutating motor_state values on the same state_id is rejected.
+        client2 = self.client(harness, node, feedback=False)
+        confirm_info(client2, node, info_object(n=2))
+        node.emit('left', 'state', first)
+        mutated = state_object(n=2, sample=5)
+        mutated.tsStatePubUs = 1015
+        mutated.statusValidMask = 15 | _STATE_MOTOR_STATE_VALID
+        mutated.motorState = [AxisMotorState.STALLED, AxisMotorState.IDLE]
+        node.emit('left', 'state', mutated)
+        with self.assertRaisesRegex(ValueError, 'invalid EE state'):
+            _ = client2.state
+
+        self.assertIn('500 ms', EndEffectorClient.publish.__doc__ or '')
 
 
 if __name__ == '__main__':

@@ -42,7 +42,13 @@ struct EndEffectorState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_INHIBIT_REASON = 32,
     VT_TOUCH_ENABLED = 34,
     VT_STATUS_VALID_MASK = 36,
-    VT_AXES = 38
+    VT_AXES = 38,
+    VT_MOTOR_STATE = 40,
+    VT_APPLIED_SESSION_ID = 42,
+    VT_APPLIED_SEQUENCE = 44,
+    VT_TS_FIRST_OUTPUT_US = 46,
+    VT_APPLIED_KEY_VALID = 48,
+    VT_ASSOCIATION_SOURCE_TYPE = 50
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
@@ -113,8 +119,8 @@ struct EndEffectorState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   bool touch_enabled() const {
     return GetField<uint8_t>(VT_TOUCH_ENABLED, 0) != 0;
   }
-  /// Bits0 ready,1 output_allowed,2 inhibit_reason,3 touch_enabled; unset bits mean unknown,
-  /// not false/NONE.
+  /// Bits0 ready,1 output_allowed,2 inhibit_reason,3 touch_enabled,4 motor_state
+  /// (0x10, bits5..7 reserved); unset bits mean unknown, not false/NONE/IDLE.
   uint8_t status_valid_mask() const {
     return GetField<uint8_t>(VT_STATUS_VALID_MASK, 0);
   }
@@ -122,6 +128,38 @@ struct EndEffectorState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   /// their validity bits clear.
   const ::flatbuffers::Vector<const lowlevel::ee::AxisState *> *axes() const {
     return GetPointer<const ::flatbuffers::Vector<const lowlevel::ee::AxisState *> *>(VT_AXES);
+  }
+  /// Optional per-axis AxisMotorState vector in Info.axis_names order.
+  /// Length equals N when status_valid_mask bit4 is set (UNKNOWN=255 for unknown axis);
+  /// empty when bit4 is clear. Extends State without modifying fixed 28-byte AxisState.
+  const ::flatbuffers::Vector<uint8_t> *motor_state() const {
+    return GetPointer<const ::flatbuffers::Vector<uint8_t> *>(VT_MOTOR_STATE);
+  }
+  /// Source session of the latched applied command association; valid only when
+  /// applied_key_valid is true.
+  uint64_t applied_session_id() const {
+    return GetField<uint64_t>(VT_APPLIED_SESSION_ID, 0);
+  }
+  /// Source sequence paired with applied_session_id; genuine zero keys require
+  /// applied_key_valid == true.
+  uint64_t applied_sequence() const {
+    return GetField<uint64_t>(VT_APPLIED_SEQUENCE, 0);
+  }
+  /// Robot-host Unix epoch us when transport output of the first frame for this
+  /// applied command started; latched only after write ACK and subsequent feedback
+  /// receipt (0=unobserved). Distinct from BodyState control-cycle alpha timestamp.
+  uint64_t ts_first_output_us() const {
+    return GetField<uint64_t>(VT_TS_FIRST_OUTPUT_US, 0);
+  }
+  /// Applied-key association validity under protocol_version 2. True only when
+  /// runtime_id != 0 and association_source_type != UNKNOWN(0). Cleared on hold,
+  /// disarm, restart, resume, or session failure.
+  bool applied_key_valid() const {
+    return GetField<uint8_t>(VT_APPLIED_KEY_VALID, 0) != 0;
+  }
+  /// Raw lowlevel.CommandSourceType for the latched applied association; 0=UNKNOWN.
+  uint8_t association_source_type() const {
+    return GetField<uint8_t>(VT_ASSOCIATION_SOURCE_TYPE, 0);
   }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
@@ -146,6 +184,13 @@ struct EndEffectorState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint8_t>(verifier, VT_STATUS_VALID_MASK, 1) &&
            VerifyOffset(verifier, VT_AXES) &&
            verifier.VerifyVector(axes()) &&
+           VerifyOffset(verifier, VT_MOTOR_STATE) &&
+           verifier.VerifyVector(motor_state()) &&
+           VerifyField<uint64_t>(verifier, VT_APPLIED_SESSION_ID, 8) &&
+           VerifyField<uint64_t>(verifier, VT_APPLIED_SEQUENCE, 8) &&
+           VerifyField<uint64_t>(verifier, VT_TS_FIRST_OUTPUT_US, 8) &&
+           VerifyField<uint8_t>(verifier, VT_APPLIED_KEY_VALID, 1) &&
+           VerifyField<uint8_t>(verifier, VT_ASSOCIATION_SOURCE_TYPE, 1) &&
            verifier.EndTable();
   }
 };
@@ -208,6 +253,24 @@ struct EndEffectorStateBuilder {
   void add_axes(::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::ee::AxisState *>> axes) {
     fbb_.AddOffset(EndEffectorState::VT_AXES, axes);
   }
+  void add_motor_state(::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> motor_state) {
+    fbb_.AddOffset(EndEffectorState::VT_MOTOR_STATE, motor_state);
+  }
+  void add_applied_session_id(uint64_t applied_session_id) {
+    fbb_.AddElement<uint64_t>(EndEffectorState::VT_APPLIED_SESSION_ID, applied_session_id, 0);
+  }
+  void add_applied_sequence(uint64_t applied_sequence) {
+    fbb_.AddElement<uint64_t>(EndEffectorState::VT_APPLIED_SEQUENCE, applied_sequence, 0);
+  }
+  void add_ts_first_output_us(uint64_t ts_first_output_us) {
+    fbb_.AddElement<uint64_t>(EndEffectorState::VT_TS_FIRST_OUTPUT_US, ts_first_output_us, 0);
+  }
+  void add_applied_key_valid(bool applied_key_valid) {
+    fbb_.AddElement<uint8_t>(EndEffectorState::VT_APPLIED_KEY_VALID, static_cast<uint8_t>(applied_key_valid), 0);
+  }
+  void add_association_source_type(uint8_t association_source_type) {
+    fbb_.AddElement<uint8_t>(EndEffectorState::VT_ASSOCIATION_SOURCE_TYPE, association_source_type, 0);
+  }
   explicit EndEffectorStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -238,8 +301,17 @@ inline ::flatbuffers::Offset<EndEffectorState> CreateEndEffectorState(
     uint8_t inhibit_reason = 0,
     bool touch_enabled = false,
     uint8_t status_valid_mask = 0,
-    ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::ee::AxisState *>> axes = 0) {
+    ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::ee::AxisState *>> axes = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> motor_state = 0,
+    uint64_t applied_session_id = 0,
+    uint64_t applied_sequence = 0,
+    uint64_t ts_first_output_us = 0,
+    bool applied_key_valid = false,
+    uint8_t association_source_type = 0) {
   EndEffectorStateBuilder builder_(_fbb);
+  builder_.add_ts_first_output_us(ts_first_output_us);
+  builder_.add_applied_sequence(applied_sequence);
+  builder_.add_applied_session_id(applied_session_id);
   builder_.add_ts_assembled_us(ts_assembled_us);
   builder_.add_ts_ingested_us(ts_ingested_us);
   builder_.add_ts_acquired_hw_us(ts_acquired_hw_us);
@@ -247,10 +319,13 @@ inline ::flatbuffers::Offset<EndEffectorState> CreateEndEffectorState(
   builder_.add_ts_state_real_us(ts_state_real_us);
   builder_.add_state_id(state_id);
   builder_.add_runtime_id(runtime_id);
+  builder_.add_motor_state(motor_state);
   builder_.add_axes(axes);
   builder_.add_layout_id(layout_id);
   builder_.add_protocol_version(protocol_version);
   builder_.add_aorta_header(aorta_header);
+  builder_.add_association_source_type(association_source_type);
+  builder_.add_applied_key_valid(applied_key_valid);
   builder_.add_status_valid_mask(status_valid_mask);
   builder_.add_touch_enabled(touch_enabled);
   builder_.add_inhibit_reason(inhibit_reason);
@@ -280,8 +355,15 @@ inline ::flatbuffers::Offset<EndEffectorState> CreateEndEffectorStateDirect(
     uint8_t inhibit_reason = 0,
     bool touch_enabled = false,
     uint8_t status_valid_mask = 0,
-    const std::vector<lowlevel::ee::AxisState> *axes = nullptr) {
+    const std::vector<lowlevel::ee::AxisState> *axes = nullptr,
+    const std::vector<uint8_t> *motor_state = nullptr,
+    uint64_t applied_session_id = 0,
+    uint64_t applied_sequence = 0,
+    uint64_t ts_first_output_us = 0,
+    bool applied_key_valid = false,
+    uint8_t association_source_type = 0) {
   auto axes__ = axes ? _fbb.CreateVectorOfStructs<lowlevel::ee::AxisState>(*axes) : 0;
+  auto motor_state__ = motor_state ? _fbb.CreateVector<uint8_t>(*motor_state) : 0;
   return lowlevel::ee::CreateEndEffectorState(
       _fbb,
       aorta_header,
@@ -301,7 +383,13 @@ inline ::flatbuffers::Offset<EndEffectorState> CreateEndEffectorStateDirect(
       inhibit_reason,
       touch_enabled,
       status_valid_mask,
-      axes__);
+      axes__,
+      motor_state__,
+      applied_session_id,
+      applied_sequence,
+      ts_first_output_us,
+      applied_key_valid,
+      association_source_type);
 }
 
 inline const lowlevel::ee::EndEffectorState *GetEndEffectorState(const void *buf) {

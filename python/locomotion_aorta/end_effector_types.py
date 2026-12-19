@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from .transport import AortaBindingsUnavailableError
 
 try:
+    from lowlevel.ee.AxisMotorState import AxisMotorState
     from lowlevel.ee.ControlMode import ControlMode
     from lowlevel.ee.DeviceModel import DeviceModel
     from lowlevel.ee.EndEffectorSide import EndEffectorSide
@@ -47,6 +48,7 @@ _STATE_READY_VALID = 1 << 0
 _STATE_OUTPUT_ALLOWED_VALID = 1 << 1
 _STATE_INHIBIT_REASON_VALID = 1 << 2
 _STATE_TOUCH_ENABLED_VALID = 1 << 3
+_STATE_MOTOR_STATE_VALID = 1 << 4
 
 _TOUCH_REGION_PAYLOAD_VALID = 1 << 0
 _TOUCH_REGION_REQUEST_TIME_VALID = 1 << 1
@@ -155,6 +157,12 @@ class EndEffectorState(_TraceMetadata):
     inhibit_reason: int = 0
     touch_enabled: bool = False
     status_valid_mask: int = 0
+    motor_state: tuple[int, ...] = ()
+    applied_session_id: int = 0
+    applied_sequence: int = 0
+    ts_first_output_us: int = 0
+    applied_key_valid: bool = False
+    association_source_type: int = 0
 
     @property
     def sample_ref(self) -> SampleRef:

@@ -390,6 +390,23 @@ def _event_exports(index, destination):
     return pages
 
 
+def _match_ee_state_association(db, topic, data):
+    if not (data.get('applied_key_valid') and data.get('association_source_type') == 1):
+        return 'NOT_AVAILABLE', '', 'public EE state has no valid applied command key; no nearest-time matching'
+    side = data.get('side')
+    if side not in (1, 2):
+        return 'NOT_AVAILABLE', '', 'topic/side mismatch'
+    expected_suffix = '/end_effector/' + ('left' if side == 1 else 'right') + '/state'
+    if not topic.endswith(expected_suffix):
+        return 'NOT_AVAILABLE', '', 'topic/side mismatch'
+    key = tuple(uint_text(data[k]) for k in ('runtime_id', 'applied_session_id', 'applied_sequence'))
+    candidates = list(db.execute('SELECT id FROM commands WHERE runtime=? AND session=? '
+        'AND sequence=? AND stream=? LIMIT 2', (*key, 1 + side)))
+    if len(candidates) == 1 and all(int(v) for v in key):
+        return 'APPLICATION_KEY_OBSERVED', candidates[0][0], 'control_id absent in state; new hardware sample not proved'
+    return ('AMBIGUOUS' if candidates else 'UNMATCHED'), '', ''
+
+
 def _mcap_export(index, destination, sources):
     """Exact key sightings only. Recorder time is never a client receive time."""
     db = index.db
@@ -433,7 +450,7 @@ def _mcap_export(index, destination, sources):
                     else:
                         association = 'AMBIGUOUS' if candidates else 'UNMATCHED'
                 elif root == 'lowlevel.ee.EndEffectorState':
-                    reason = 'public EE state has no applied command key; no nearest-time matching'
+                    association, command, reason = _match_ee_state_association(db, topic, data)
             writer.writerow((message, source, topic, root, int(log), int(publish), status, association, command, reason))
     return dict(status='PROVIDED', sources=sources,
                 scope='Exact command/application-key sightings; recorder timestamps are not client receive timestamps. '

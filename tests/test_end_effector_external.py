@@ -1779,6 +1779,53 @@ class VendorExamplesTest(unittest.TestCase):
                               _state_source_factory=source)
                 client.assert_not_called(); controller.assert_not_called(); source.assert_not_called()
 
+    def test_position_target_supports_current_mode_without_mixing_into_position(self):
+        n = 6
+        obj = info_object(side=1, n=n, touch=True)
+        obj.deviceModel = DeviceModel.BRAINCO_REVO2
+        obj.positionDomain = [PositionDomain.JOINT_ANGLE] * n
+        obj.supportedModes = [
+            (1 << ControlMode.POSITION) if i == 1
+            else ((1 << ControlMode.POSITION) | (1 << ControlMode.CURRENT))
+            for i in range(n)
+        ]
+        obj.supportedCommandFields = [
+            (Field.POS | Field.VEL_LIMIT) if i == 1
+            else (Field.POS | Field.VEL_LIMIT | Field.CURRENT)
+            for i in range(n)
+        ]
+        obj.supportedStateFields = [Field.POS | Field.CURRENT | Field.ERROR_CODE] * n
+        obj.validLimits = list(obj.supportedCommandFields)
+        obj.velMin = obj.velMax = obj.tauMin = obj.tauMax = []
+        obj.posMax = [1.0] * n
+        obj.velLimitMax = [2.0] * n
+        obj.currentMin = [-1.0] * n
+        obj.currentMax = [1.0] * n
+        info = decode('info', obj)
+
+        # Pure CURRENT target with axis 1 unselected (None).
+        current_only = demo.position_target(
+            info, None, current=(0.4, None, 0.4, 0.4, 0.4, 0.4))
+        expected_modes = tuple(
+            ControlMode.POSITION if i == 1 else ControlMode.CURRENT for i in range(n))
+        expected_fields = tuple(0 if i == 1 else Field.CURRENT for i in range(n))
+        self.assertEqual(current_only.mode, expected_modes)
+        self.assertEqual(current_only.command_fields, expected_fields)
+        self.assertEqual(current_only.current, (0.4, 0.0, 0.4, 0.4, 0.4, 0.4))
+
+        # Selecting axis 1 in CURRENT is rejected (thumb_roll is POSITION-only).
+        with self.assertRaises(ValueError):
+            demo.position_target(info, None, current=(0.4,) * n)
+
+        # Mixing positions and current on a non-POSITION_TORQUE hand is rejected.
+        with self.assertRaises(ValueError):
+            demo.position_target(info, (0.1,) * n, unit='rad', current=(0.4,) * n)
+
+        # Pure position target on the same hand uses POSITION only.
+        pos_only = demo.position_target(info, (0.1,) * n, unit='rad')
+        self.assertEqual(pos_only.mode, (ControlMode.POSITION,) * n)
+        self.assertEqual(pos_only.command_fields, (Field.POS | Field.VEL_LIMIT,) * n)
+
 
 if __name__=='__main__':
     unittest.main(verbosity=2)

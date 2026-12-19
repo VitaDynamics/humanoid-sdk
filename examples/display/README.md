@@ -6,7 +6,7 @@
 此例程从 SDK 1.0.2 RC1 bundle 起提供，不属于既有 1.0.0 RC1 或 1.0.1 RC3 bundle 的已交付能力。
 服务端需包含显示接管开关，运行依赖需由部署方提供匹配的 Aorta Python SDK、
 显示产品消息绑定、FlatBuffers 与 Pillow。1.0.2 RC1 引用的
-`vbot-humanoid-msgs==0.1.8` 已包含本例所需绑定，配套 Aorta
+`vbot-humanoid-msgs==0.1.9` 已包含本例所需绑定，配套 Aorta
 为正式 `2026.11.23`（ABI 15）。既有 RC3 bundle 的原消息包不包含这些绑定；
 不要跨代混装。1.0.2 RC1 完整 bundle 附带 Pillow 12.0.0 wheel，可离线安装：
 

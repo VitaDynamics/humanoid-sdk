@@ -1,24 +1,24 @@
 {
-  "schema_commit": "0ef29fc4b4904d893bd2fc28d1036b2369f0f642",
-  "schema_tree": "d80e41d17a4cde3c32983be772eb1cd89cb17f83",
-  "source": "Schema run 50290192918 native artifact 17224317732; canonical native headers retained once in body_cmd_vendor and verified byte-identical.",
+  "schema_commit": "88a70cffb60366a1be1c8785c7f3c42086117dc7",
+  "schema_tree": "c007df275459f99108fc0abf2de809b020052cfd",
+  "source": "Schema run 50463112474 native artifact 17299907405; canonical native headers retained once in body_cmd_vendor and verified byte-identical.",
   "headers_sha256": {
     "message/schemas/topic/lowlevel/end_effector_cmd_generated.h": "16e6fd73fc042d401d6f2d7262fe0c68d51473ec216609931adb680a165b720a",
-    "message/schemas/topic/lowlevel/end_effector_state_generated.h": "2da833cd17d1e74c318ff8ca91b8ea826679e5428aaddfe60c1d69198b133a7a",
+    "message/schemas/topic/lowlevel/end_effector_state_generated.h": "59fde4b0fb1f4908790faf2774b4892c73e75cb4a5b09654970ab5b63a37ba53",
     "message/schemas/topic/lowlevel/end_effector_touch_generated.h": "8283c6a58adc02184f483082ba9f221851c7aae255541704af1767269a1b4286"
   },
   "bfbs_sha256": {
-    "end_effector_cmd": "61f24b8d402e4e736696f950a083ca429666112b95e2d9adc82dfdd23cae684a",
-    "end_effector_state": "9fa8fccc64698b59806c5961007582fda187ccba916d1d28324828a97beee366",
-    "end_effector_touch": "0078dcd78ec93b81a0d69b64894e137a188459c9933b8058276a80fbfd063acf"
+    "end_effector_cmd": "d3e4a57f70826da49363df51a085784f4fc21a6c0d3b35f1234e31013f3d8c71",
+    "end_effector_state": "93f1aef0500b128a8fadceef7fa5b9da993a96dcaba3f252d13525704544cc33",
+    "end_effector_touch": "edda690f8ca3692bd65028ea709fb455f3d08d98d412a86813802b0d5bf2267f"
   },
   "shared_body_vendor_include_sha256": {
-    "message/schemas/topic/lowlevel/ee_common_generated.h": "0b39ca414f47780816da3c2dc73506346b27ac27b12cfe5ab238ac8713c76415",
+    "message/schemas/topic/lowlevel/ee_common_generated.h": "3ce3f83b9a3b658fd3889976efe72e390d471429fb8cb93b612cf6916b48efcf",
     "message/schemas/system/aorta_base_generated.h": "fde3ee3fad85501632552fe45abdb4793dc0b2995c1ce06db62d7ab2487a3be6"
   },
   "flatbuffers_version": "25.12.19",
-  "wheel_version": "0.1.8",
-  "wheel_sha256": "5263fbddda7ecc7f47f091d6cc6de198b66e5f9e6c83e6240255f62b620d09a5",
-  "binding_note": "All end-effector BFBS hashes and retained end-effector C++ headers are unchanged from 0.1.7; 6 body/control/robot_info roots moved to humanoid-msgs-0.1.8 (schema 0ef29fc4b490). Official Aorta 2026.11.23 supplies the native header and RX APIs; SDK/IPC/device evidence is recorded separately.",
-  "native_provenance_sha256": "ca3e672b49d2ed025b697f766a94107605e1ac932011bc68ccc8c52381ea8e6d"
+  "wheel_version": "0.1.9",
+  "wheel_sha256": "b197df02ba33dd033d4637621f4d1f8fd3383140c71d9369dd18f448aad5fc79",
+  "binding_note": "Official humanoid-msgs-0.1.9 schema sync (88a70cffb603): ControlMode.CURRENT=3, AxisMotorState, EndEffectorState motor_state:[ubyte] (bit 4) and 5 applied_* scalars including ts_first_output_us. Official Aorta 2026.11.23 supplies the native header and RX APIs; SDK/IPC/device evidence is recorded separately.",
+  "native_provenance_sha256": "540896084f4c91c652d21d54171ee6cc793f1d91f1f5ebaf8b73b2898cda1b78"
 }

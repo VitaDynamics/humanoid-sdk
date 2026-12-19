@@ -213,31 +213,34 @@ enum ControlMode : uint16_t {
   ControlMode_UNKNOWN = 0,
   ControlMode_POSITION = 1,
   ControlMode_POSITION_TORQUE = 2,
+  ControlMode_CURRENT = 3,
   ControlMode_MIN = ControlMode_UNKNOWN,
-  ControlMode_MAX = ControlMode_POSITION_TORQUE
+  ControlMode_MAX = ControlMode_CURRENT
 };
 
-inline const ControlMode (&EnumValuesControlMode())[3] {
+inline const ControlMode (&EnumValuesControlMode())[4] {
   static const ControlMode values[] = {
     ControlMode_UNKNOWN,
     ControlMode_POSITION,
-    ControlMode_POSITION_TORQUE
+    ControlMode_POSITION_TORQUE,
+    ControlMode_CURRENT
   };
   return values;
 }
 
 inline const char * const *EnumNamesControlMode() {
-  static const char * const names[4] = {
+  static const char * const names[5] = {
     "UNKNOWN",
     "POSITION",
     "POSITION_TORQUE",
+    "CURRENT",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameControlMode(ControlMode e) {
-  if (::flatbuffers::IsOutRange(e, ControlMode_UNKNOWN, ControlMode_POSITION_TORQUE)) return "";
+  if (::flatbuffers::IsOutRange(e, ControlMode_UNKNOWN, ControlMode_CURRENT)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesControlMode()[index];
 }
@@ -471,6 +474,42 @@ inline const char *EnumNameTouchSetReason(TouchSetReason e) {
   if (::flatbuffers::IsOutRange(e, TouchSetReason_NONE, TouchSetReason_CANCELLED)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesTouchSetReason()[index];
+}
+
+/// Native per-axis actuator state reported by hardware feedback.
+/// IDLE=0 is a hardware status code (unlike LayoutId where 0 means unknown);
+/// presence is gated by EndEffectorState.status_valid_mask bit4 and unknown
+/// per-axis values use UNKNOWN=255.
+enum AxisMotorState : uint8_t {
+  AxisMotorState_IDLE = 0,
+  AxisMotorState_RUNNING = 1,
+  AxisMotorState_STALLED = 2,
+  AxisMotorState_TURBO = 3,
+  AxisMotorState_UNKNOWN = 255,
+  AxisMotorState_MIN = AxisMotorState_IDLE,
+  AxisMotorState_MAX = AxisMotorState_UNKNOWN
+};
+
+inline const AxisMotorState (&EnumValuesAxisMotorState())[5] {
+  static const AxisMotorState values[] = {
+    AxisMotorState_IDLE,
+    AxisMotorState_RUNNING,
+    AxisMotorState_STALLED,
+    AxisMotorState_TURBO,
+    AxisMotorState_UNKNOWN
+  };
+  return values;
+}
+
+inline const char *EnumNameAxisMotorState(AxisMotorState e) {
+  switch (e) {
+    case AxisMotorState_IDLE: return "IDLE";
+    case AxisMotorState_RUNNING: return "RUNNING";
+    case AxisMotorState_STALLED: return "STALLED";
+    case AxisMotorState_TURBO: return "TURBO";
+    case AxisMotorState_UNKNOWN: return "UNKNOWN";
+    default: return "";
+  }
 }
 
 FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) AxisCommand FLATBUFFERS_FINAL_CLASS {

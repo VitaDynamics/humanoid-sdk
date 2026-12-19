@@ -48,6 +48,17 @@ class PublicEeBindingTest(unittest.TestCase):
             self.assertFalse(hasattr(AxisState, name))
         for name in ('Dof', 'TsPollRequestUs', 'TsPollResponseUs', 'CmdDequeuedUs'):
             self.assertFalse(hasattr(EndEffectorState, name))
+        from lowlevel.ee.AxisMotorState import AxisMotorState
+        from lowlevel.ee.ControlMode import ControlMode
+        self.assertEqual(ControlMode.CURRENT, 3)
+        self.assertEqual(
+            (AxisMotorState.IDLE, AxisMotorState.RUNNING, AxisMotorState.STALLED,
+             AxisMotorState.TURBO, AxisMotorState.UNKNOWN),
+            (0, 1, 2, 3, 255))
+        for name in ('MotorState', 'MotorStateLength', 'AppliedSessionId',
+                     'AppliedSequence', 'TsFirstOutputUs', 'AppliedKeyValid',
+                     'AssociationSourceType'):
+            self.assertTrue(hasattr(EndEffectorState, name), name)
         # The schema wheel also serves legacy robot consumers. SDK retirement
         # forbids these public SDK exports, not their existence in that wheel.
         for name in ('HandClient', 'GripperClient', 'EndEffectorKind',

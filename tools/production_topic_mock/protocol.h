@@ -11,6 +11,28 @@ namespace production_mock {
 constexpr size_t kSlots = 31;
 inline constexpr int kControlOpCancel = 3;
 inline constexpr int kControlErrorLayoutMismatch = 1010;
+inline constexpr uint16_t kEEModePosition = 1;
+inline constexpr uint16_t kEEModePositionTorque = 2;
+inline constexpr uint16_t kEEModeCurrent = 3;
+inline constexpr uint32_t kEEFieldPos = 1u << 0;
+inline constexpr uint32_t kEEFieldVel = 1u << 1;
+inline constexpr uint32_t kEEFieldVelLimit = 1u << 2;
+inline constexpr uint32_t kEEFieldTau = 1u << 3;
+inline constexpr uint32_t kEEFieldCurrent = 1u << 4;
+inline constexpr uint32_t kEEFieldMode = 1u << 6;
+inline constexpr uint32_t kEEKnownCommandFields =
+    kEEFieldPos | kEEFieldVel | kEEFieldVelLimit | kEEFieldTau |
+    kEEFieldCurrent | kEEFieldMode;
+inline constexpr uint32_t kEEPositionForbiddenFields =
+    kEEFieldTau | kEEFieldCurrent;
+inline constexpr uint32_t kEECurrentForbiddenFields =
+    kEEFieldPos | kEEFieldVel | kEEFieldVelLimit | kEEFieldTau;
+inline constexpr uint8_t kEEStatusValidBaseMask = 0x0Fu;
+inline constexpr uint8_t kEEStatusValidMotorStateBit = 1u << 4;
+inline constexpr uint8_t kEEAxisMotorStateIdle = 0;
+inline constexpr uint8_t kEEAxisMotorStateRunning = 1;
+inline constexpr uint8_t kEEAssociationSourceExternal = 1;
+inline constexpr uint64_t kEECurrentKeepaliveTimeoutNs = 500000000ULL;
 struct JointLimits {
   float q_min, q_max, dq_min, dq_max, tau_min, tau_max;
   float kp_min, kp_max, kd_min, kd_max;
@@ -85,10 +107,13 @@ struct EECommand {
 struct EESnapshot {
   EEInfo info;
   std::vector<float> position;
+  std::vector<uint8_t> motor_state;
   std::vector<EEKey> output_keys;
   std::vector<bool> output_key_valid;
   EEKey received, accepted, applied;
   bool received_valid = false, accepted_valid = false, applied_valid = false;
+  bool motor_state_valid = false;
+  uint8_t association_source_type = 0;
   bool touch_enabled = false, output_allowed = false;
   uint8_t inhibit_reason = 1;
   uint16_t reject_code = 0;
@@ -152,6 +177,8 @@ class Protocol {
     EECommand pending;
     bool configured = false, has_pending = false, timed_out = false;
     uint64_t last_valid_ns = 0;
+    uint64_t current_mode_axis_mask = 0;
+    uint64_t last_current_cmd_ns = 0;
   };
   std::array<Endpoint, 2> endpoints_;
   uint64_t runtime_id_;
