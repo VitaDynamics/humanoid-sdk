@@ -2,10 +2,10 @@
   "producer": {
     "repository": "VitaDynamics/vita-robot",
     "target": "//src/application/locomotion/humanoid:end_effector_command_runtime_test",
-    "commit": "b116970c038b1070fb5e01dbc29065fecc76c0c2",
-    "tree": "c561478e05c9178d87af969cd04395a408aa019a",
-    "elf_sha256": "0ee7b0be5078ec7f3b01b4cac2c3e3b50b7f76a7699c7f15e2b8d42a19636cb9",
-    "invocation_sha256": "69ae512c3e5f726d07462e324724baef61baf72302950233fd54aef39097d34b"
+    "commit": "f33d29ad433ebddf093dbc2dfcfe98ae8d33d75e",
+    "tree": "94e0bf7a0c0524377061890f92f6edd0f9dbae2f",
+    "elf_sha256": "296a7d232a7d3a51445c1f001a9b7c89f9923493bdfc3fca1edf578f0c7d31da",
+    "invocation_sha256": "859387222239d6f735b9b8b3868c6d1c64901e294b158baaea819c053ada56f9"
   },
   "schema_sha256": {
     "end_effector_info": "463e1290d38ba3f0610bc708b1c5fa6c275aa3d21b5a6c2eb676ad3ffd13b8fd",
@@ -20,9 +20,9 @@
         "bytes": 11968,
         "sha256": "463e1290d38ba3f0610bc708b1c5fa6c275aa3d21b5a6c2eb676ad3ffd13b8fd",
         "linked_elf_exact_byte_offsets": [
-          36563040,
-          49275748,
-          64298699
+          36567264,
+          49284607,
+          64316746
         ]
       },
       "end_effector_state": {
@@ -30,9 +30,9 @@
         "bytes": 9872,
         "sha256": "93f1aef0500b128a8fadceef7fa5b9da993a96dcaba3f252d13525704544cc33",
         "linked_elf_exact_byte_offsets": [
-          36534016,
-          49306853,
-          57953247
+          36538240,
+          49315712,
+          57967992
         ]
       },
       "end_effector_touch": {
@@ -40,8 +40,8 @@
         "bytes": 8512,
         "sha256": "edda690f8ca3692bd65028ea709fb455f3d08d98d412a86813802b0d5bf2267f",
         "linked_elf_exact_byte_offsets": [
-          36579968,
-          57963137
+          36584192,
+          57977882
         ]
       },
       "get_robot_info": {
@@ -49,37 +49,37 @@
         "bytes": 19016,
         "sha256": "1a62f907cb6a1840e7cfa997055d98babf3b7d644a8f20a8d3797485b1803912",
         "linked_elf_exact_byte_offsets": [
-          36544000,
-          49287734,
-          64325575
+          36548224,
+          49296593,
+          64343622
         ]
       }
     },
     "elf": {
       "path": "/root/bazel-dev-high-20261202/74dc835b4acaee2b0d4ed397a60a9cb9/execroot/_main/bazel-out/x86_64-opt/bin/src/application/locomotion/humanoid/end_effector_command_runtime_test",
-      "bytes": 202652872,
-      "sha256": "0ee7b0be5078ec7f3b01b4cac2c3e3b50b7f76a7699c7f15e2b8d42a19636cb9"
+      "bytes": 202758736,
+      "sha256": "296a7d232a7d3a51445c1f001a9b7c89f9923493bdfc3fca1edf578f0c7d31da"
     },
     "invocation": {
-      "path": "/root/candidate-staging/pr-v2-c2i/native-invocation.json",
+      "path": "/root/candidate-staging/pr-v2-c2i-official-88a70cff/native-invocation.json",
       "bytes": 1051,
-      "sha256": "69ae512c3e5f726d07462e324724baef61baf72302950233fd54aef39097d34b"
+      "sha256": "859387222239d6f735b9b8b3868c6d1c64901e294b158baaea819c053ada56f9"
     },
-    "boundary": "Linked exact BFBS bytes match the four PR-A1 #150 (a8b7f0baa599) candidate staging BFBS files byte-for-byte. Actual three producer scenarios and four service-call roundtrips passed."
+    "boundary": "Linked exact BFBS bytes match official aorta-schemas-internal main@88a70cffb60366a1be1c8785c7f3c42086117dc7 (byte-identical to PR-A1 #150 staging). Actual three producer scenarios and four service-call roundtrips passed."
   },
   "source_capture": {
     "path": "/root/bazel-dev-high-20261202/74dc835b4acaee2b0d4ed397a60a9cb9/execroot/_main/bazel-out/x86_64-opt/testlogs/src/application/locomotion/humanoid/end_effector_command_runtime_test/test.outputs/outputs.zip",
-    "bytes": 12829,
-    "sha256": "ccffe0d989a5e6ac8c3d1398b0f0fb93d593ca860efedfa980a8bd0ecd0c0e41"
+    "bytes": 12830,
+    "sha256": "ff571d0d8cd22b81ae188ddcfdf6dfc46723fc6e0ee1639b39575fa2889d7120"
   },
   "source_identity": {
     "path": "src/application/locomotion/humanoid/test/end_effector_command_runtime_test.cpp",
     "blob": "46e6919f1a8293ba1f9d3dac9d20b2962ffb8d37",
     "bytes": 99772,
     "sha256": "0164aea91c6b249676c15c6f3731920fe5f40ef1dba0709ce5ea7060f8c45a2f",
-    "schema_commit": "a8b7f0baa599d2e8eb8d209f26f726de4d8076a8",
-    "module_sha256": "527bbfca0885acb7643317d606b6072fd21da86f4203331973b12c04c1fb170b",
-    "lock_sha256": "6c90d6873ebeeb8a5854b97bfcbad340a5674c38cd2bb211e08a119b9d4a4a05"
+    "schema_commit": "88a70cffb60366a1be1c8785c7f3c42086117dc7",
+    "module_sha256": "39cc85e7edc242834d55c8fb7351b44c07c289956232e77b98b010cb1dd1fa4a",
+    "lock_sha256": "552f5150acd791a32b28d58f1168bf3183a39cf260ddb18e6ad9590e801fe70f"
   },
   "evidence_status": {
     "raw_capture_status": "CAPTURED_25_FULL_ORIGINAL_PRODUCER_TARGET_PASS",
@@ -105,10 +105,10 @@
     "xml": {
       "path": "/root/bazel-dev-high-20261202/74dc835b4acaee2b0d4ed397a60a9cb9/execroot/_main/bazel-out/x86_64-opt/testlogs/src/application/locomotion/humanoid/end_effector_command_runtime_test/test.xml",
       "bytes": 10718,
-      "sha256": "a2eea1a9d753cfe05c3df52b0dd67f4927c1dcc95cc2b7e06030151116f4fe85"
+      "sha256": "b817df1703dfff5a411f48944e2d3cfa50cc5d772f7196ddd820f1473544cbee"
     },
-    "native_completed_at": "2026-12-18T17:42:39.025580+00:00",
-    "note": "Overnight candidate staging from Draft PR-V2 (temp PR-A1 #150 schema pin a8b7f0baa599); not physical device/HIL."
+    "native_completed_at": "2026-12-19T08:04:53.954725+00:00",
+    "note": "Official PR-V2 staging from aorta-schemas-internal main@88a70cffb60366a1be1c8785c7f3c42086117dc7 on synced master (#17530); not physical device/HIL."
   },
   "capture_metadata_origin": "Assembled from actual invocation/ELF/XML/undeclared outputs after uncached execution on final commit; 25 FB bytes copied without rewriting."
 }

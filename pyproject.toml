@@ -10,7 +10,7 @@ requires-python = "==3.10.*"
 dependencies = [
     "aorta-sdk==2026.11.23",
     "aorta-msgs==2026.11.23",
-    "vbot-humanoid-msgs==0.0.0+ga8b7f0baa599",
+    "vbot-humanoid-msgs==0.1.9",
     "flatbuffers==25.12.19",
 ]
 

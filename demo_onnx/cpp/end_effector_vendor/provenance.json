@@ -1,7 +1,7 @@
 {
-  "schema_commit": "a8b7f0baa599d2e8eb8d209f26f726de4d8076a8",
+  "schema_commit": "88a70cffb60366a1be1c8785c7f3c42086117dc7",
   "schema_tree": "c007df275459f99108fc0abf2de809b020052cfd",
-  "source": "Local temp PR-A1 candidate pack (a8b7f0baa599, pack 0.0.0+ga8b7f0baa599); canonical native headers retained once in body_cmd_vendor and verified byte-identical.",
+  "source": "Schema run 50463112474 native artifact 17299907405; canonical native headers retained once in body_cmd_vendor and verified byte-identical.",
   "headers_sha256": {
     "message/schemas/topic/lowlevel/end_effector_cmd_generated.h": "16e6fd73fc042d401d6f2d7262fe0c68d51473ec216609931adb680a165b720a",
     "message/schemas/topic/lowlevel/end_effector_state_generated.h": "59fde4b0fb1f4908790faf2774b4892c73e75cb4a5b09654970ab5b63a37ba53",
@@ -17,8 +17,8 @@
     "message/schemas/system/aorta_base_generated.h": "fde3ee3fad85501632552fe45abdb4793dc0b2995c1ce06db62d7ab2487a3be6"
   },
   "flatbuffers_version": "25.12.19",
-  "wheel_version": "0.0.0+ga8b7f0baa599",
-  "wheel_sha256": "a77f0d6f21bb7395eae912cd13b37177b1430a2988820b0fffa0cb4952e93b24",
-  "binding_note": "Temp candidate schema sync from PR-A1 (a8b7f0baa599, pack 0.0.0+ga8b7f0baa599): ControlMode.CURRENT=3, AxisMotorState, EndEffectorState motor_state:[ubyte] (bit4) and 5 applied_* scalars. Draft candidate only; mainline requires official humanoid-msgs-0.1.9.",
-  "native_provenance_sha256": "9ca49eb03ea3c4753b84679bc604806a398d27dc1b43f1c9bad562809a2a7bd5"
+  "wheel_version": "0.1.9",
+  "wheel_sha256": "b197df02ba33dd033d4637621f4d1f8fd3383140c71d9369dd18f448aad5fc79",
+  "binding_note": "Official humanoid-msgs-0.1.9 schema sync (88a70cffb603): ControlMode.CURRENT=3, AxisMotorState, EndEffectorState motor_state:[ubyte] (bit 4) and 5 applied_* scalars including ts_first_output_us. Official Aorta 2026.11.23 supplies the native header and RX APIs; SDK/IPC/device evidence is recorded separately.",
+  "native_provenance_sha256": "540896084f4c91c652d21d54171ee6cc793f1d91f1f5ebaf8b73b2898cda1b78"
 }

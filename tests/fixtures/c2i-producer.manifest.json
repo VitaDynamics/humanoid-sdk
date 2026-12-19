@@ -1,8 +1,8 @@
 {
   "format_version": 1,
   "capture": {
-    "bytes": 5686,
-    "sha256": "109646b31f2b02e6ebed9c8efcc17523ba6eb3bbc7e99d4f282c4f575d8b3a7c"
+    "bytes": 5779,
+    "sha256": "67082eb7132fca24fca7f348a5e24e9e1e1d09fd32179609b5395330f1818474"
   },
   "files": {
     "brainco/info.fb": {
@@ -11,19 +11,19 @@
     },
     "brainco/robot_info.fb": {
       "bytes": 5328,
-      "sha256": "f59e30150ee6b3ab94c5e03c04936f48ad72c5cd64a1fd71f20b7c9302a26bc2"
+      "sha256": "186b82f5f8366c193aa34eaa89a10bd57f97e46e08e3e74ffa45f4019cfd23e6"
     },
     "brainco/touch.fb": {
       "bytes": 392,
-      "sha256": "1cdff815f89f28155d88d16f7ada117b635d53ef598489d6143a11df53440bd9"
+      "sha256": "d84735e7d7d62ce7a553aae10c6707fe1844e45d9cce5612695a16bbf077c536"
     },
     "brainco/touch_disabled.fb": {
       "bytes": 392,
-      "sha256": "05c4179e49e377f1ebe607b35799fb7f83d76d94772d34a8a0e27ab397d58e89"
+      "sha256": "e05a9c6ed4afc32fe509aea61c9da1875a1758f27aa39bc0070df69ef456944a"
     },
     "brainco/touch_new.fb": {
       "bytes": 392,
-      "sha256": "045b1c1cb433c9141c195ca5b927ce4641bbc756247e40fdf3e4979303d58184"
+      "sha256": "07e73847f33f9a9278a3efd598075aa129273da55ffa77d6e6ceff090e2dfb00"
     },
     "linker/info.fb": {
       "bytes": 568,
@@ -51,7 +51,7 @@
     },
     "linker/robot_info.fb": {
       "bytes": 3952,
-      "sha256": "13d3f812ef0c509f959d2dfa5ab936cff59b6fb256c6bf3d50f2ec2ba6dd5d76"
+      "sha256": "c721a991812530034e1a97d34f4113402e28a7b3ada6668dcf92a5bf6ee8081c"
     },
     "linker/temperature.fb": {
       "bytes": 288,
@@ -67,52 +67,52 @@
     },
     "static/left_info.fb": {
       "bytes": 632,
-      "sha256": "58d13f96127338e7e904ab89b5222c8de666181a357f353d98ce491bc7778f48"
+      "sha256": "4bcd8a698d65e5f6dfc599df70694fe949fdf75c95a354224414d1be41c86940"
     },
     "static/left_info_republished.fb": {
       "bytes": 640,
-      "sha256": "b167f91481aeb2e40d304d3d42c1a33b2bfdd22efc144025c1ef165a9173cf4a"
+      "sha256": "63160aa18223d45b5043312bb19b68aafb8e9a5f79becaef573711063bedc680"
     },
     "static/left_new_runtime_info.fb": {
       "bytes": 632,
-      "sha256": "9fe205c2aa7a4956cdd53807c602d7143810208205c0a52881dbe185b1191c22"
+      "sha256": "40373f2583d165ccc4362e9149d6fc1fb729d8cab77cd4835de1ebf727ac28bb"
     },
     "static/left_next_state.fb": {
       "bytes": 280,
-      "sha256": "4a75a38583ee6ab4e2f313fb0f4bad662354e1f43c7ebe624f8f2824eaf00eb5"
+      "sha256": "726dd7600b186e400ebebd4ce5df8aedaa2a887322888bc6505702c710d08909"
     },
     "static/left_state.fb": {
       "bytes": 280,
-      "sha256": "9b4e1ac78461f4b337d86f9280bcc6fed165d0c50734083ecc286fc800f06d50"
+      "sha256": "8787d60177616fd7720099997c301ca19e6a310f2ee7b43dacd5c54be8fbbd72"
     },
     "static/new_runtime_robot_info.fb": {
       "bytes": 4480,
-      "sha256": "b2765602daebefa8a029f1292ea865df847263952256b99e98532df85dd47f3a"
+      "sha256": "11ce8899ad0cdbc2cfb84b42d4a9ea20486e5073fb72eb05f312381afd9e607e"
     },
     "static/right_info.fb": {
       "bytes": 656,
-      "sha256": "69329a030fab9f5a2647322e1782033a95635dc2489028ef0639dce8b9e7de77"
+      "sha256": "994de657b1722b059ab2f6f5f239f1e41b468184f9b3f864b3b380e9ac47c192"
     },
     "static/right_inhibited.fb": {
       "bytes": 280,
-      "sha256": "e33b6ed1702613a45557ca2d8d12462e15f1ef0623d1a4d32d1c68ec3ee91a7f"
+      "sha256": "bc96bc53f2f387fbf4e0be37fce773c099304164a208bf408b73a3610c3f1f56"
     },
     "static/right_state.fb": {
       "bytes": 280,
-      "sha256": "3f6238b414d9e1580fca4bda4e37d3849f62b311ad2aba605eae602ecefd6a54"
+      "sha256": "107f7472a4587a205b7b5839f8c83fbd1bf8e932394a7f1ef24ae7c98951825e"
     },
     "static/robot_info.fb": {
       "bytes": 4480,
-      "sha256": "f3b05ecf35db20eb83fcdc12d6b025cb7a0396ded43386a182d0530de0fb0ce7"
+      "sha256": "ddbc8b99de5f2c36b398864490118b0eca5b16796dc669af86b518ba02aff7f1"
     }
   },
   "producer": {
     "repository": "VitaDynamics/vita-robot",
     "target": "//src/application/locomotion/humanoid:end_effector_command_runtime_test",
-    "commit": "b116970c038b1070fb5e01dbc29065fecc76c0c2",
-    "tree": "c561478e05c9178d87af969cd04395a408aa019a",
-    "elf_sha256": "0ee7b0be5078ec7f3b01b4cac2c3e3b50b7f76a7699c7f15e2b8d42a19636cb9",
-    "invocation_sha256": "69ae512c3e5f726d07462e324724baef61baf72302950233fd54aef39097d34b"
+    "commit": "f33d29ad433ebddf093dbc2dfcfe98ae8d33d75e",
+    "tree": "94e0bf7a0c0524377061890f92f6edd0f9dbae2f",
+    "elf_sha256": "296a7d232a7d3a51445c1f001a9b7c89f9923493bdfc3fca1edf578f0c7d31da",
+    "invocation_sha256": "859387222239d6f735b9b8b3868c6d1c64901e294b158baaea819c053ada56f9"
   },
   "schema_sha256": {
     "end_effector_info": "463e1290d38ba3f0610bc708b1c5fa6c275aa3d21b5a6c2eb676ad3ffd13b8fd",

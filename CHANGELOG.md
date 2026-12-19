@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased (Candidate Draft — temp schema `0.0.0+ga8b7f0baa599`)
+## Unreleased — BrainCo Revo2 adaptive grasp (`vbot-humanoid-msgs==0.1.9`)
 
-- Sync generated C++ headers, BFBS digests, and dependency metadata to temporary
-  candidate schema pack `vbot-humanoid-msgs==0.0.0+ga8b7f0baa599` (schema commit
-  `a8b7f0baa599`, adding `ControlMode.CURRENT=3`, `AxisMotorState`,
-  `EndEffectorState.motor_state` gated by `status_valid_mask` bit 4, and 5
-  `applied_*` association scalars including `ts_first_output_us`). Official
-  mainline release will switch to `vbot-humanoid-msgs==0.1.9`.
+- Sync generated C++ headers, BFBS digests, C2I producer fixtures, and dependency
+  metadata to official `vbot-humanoid-msgs==0.1.9` (`humanoid-msgs-0.1.9`, schema
+  commit `88a70cffb603`, dependency release `deps-aorta-2026.11.23-schema-0.1.9`),
+  adding `ControlMode.CURRENT=3`, `AxisMotorState`, `EndEffectorState.motor_state`
+  gated by `status_valid_mask` bit 4, and 5 `applied_*` association scalars
+  including `ts_first_output_us`.
 
 ## 1.0.2rc2 — raw NV12 Aorta SHM and S100 hb_mem examples
 
