@@ -1,13 +1,21 @@
 # Changelog
 
-## Unreleased — BrainCo Revo2 adaptive grasp (`vbot-humanoid-msgs==0.1.9`)
+## 1.0.3rc1 — B-sample layout_fingerprint handshake and BrainCo Revo2 adaptive grasp
 
-- Sync generated C++ headers, BFBS digests, C2I producer fixtures, and dependency
-  metadata to official `vbot-humanoid-msgs==0.1.9` (`humanoid-msgs-0.1.9`, schema
-  commit `88a70cffb603`, dependency release `deps-aorta-2026.11.23-schema-0.1.9`),
-  adding `ControlMode.CURRENT=3`, `AxisMotorState`, `EndEffectorState.motor_state`
-  gated by `status_valid_mask` bit 4, and 5 `applied_*` association scalars
-  including `ts_first_output_us`.
+Python package `1.0.3rc1`, release tag `v1.0.3-rc.1`.
+
+- Use official `vbot-humanoid-msgs==0.1.9` and Aorta `2026.11.23` (ABI 15)
+  from `deps-aorta-2026.11.23-schema-0.1.9`. This supersedes the intermediate
+  humanoid messages 0.1.8 pin (#38, #40).
+- Require a nonzero `BodyInfo.layout_fingerprint` for B-sample control entry
+  and echo it in `ControlRequest` so the server can verify the layout (#39).
+- Support BrainCo Revo2 adaptive grasp through `ControlMode.CURRENT` in SI
+  amperes, expose `AxisMotorState` and per-axis `motor_state` when
+  `status_valid_mask` bit 4 is set, and report applied-command feedback
+  including `ts_first_output_us`. Provide touch subscription and control
+  APIs (#40).
+- Align generated C++ headers, BFBS digests, and C2I producer fixtures with
+  the official 0.1.9 schemas (#40).
 
 ## 1.0.2rc2 — raw NV12 Aorta SHM and S100 hb_mem examples
 
