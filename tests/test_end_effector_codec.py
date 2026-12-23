@@ -12,7 +12,8 @@ import flatbuffers
 
 from locomotion_aorta import _end_effector_codec as codec
 from locomotion_aorta.end_effector_types import (
-    AxisMotorState, CommandKey, ControlMode, EndEffectorSubmission,
+    AxisMotorState, CommandKey, ControlMode, DeviceModel, EndEffectorCommandFlag,
+    EndEffectorSubmission, EndpointCapability,
     EndEffectorTarget, Field, PositionDomain, SampleRef, SampleStream, TorqueDomain,
     EndEffectorSetTouchRequest, ServiceStatus, _STATE_MOTOR_STATE_VALID,
 )
@@ -45,7 +46,7 @@ def info_object(*, side=1, n=1, touch=False, runtime=100):
             geometry=[], geometryValid=False) for i in range(2)]
     return module('EndEffectorInfo').EndEffectorInfoT(
         protocolVersion=1, runtimeId=runtime,
-        layoutId=7, side=side, deviceModel=0, firmware='synthetic-μ', serial='fixture',
+        layoutId=7, side=side, deviceModel=DeviceModel.AGX, firmware='synthetic-μ', serial='fixture',
         identityValidMask=0, axisNames=['axis'+str(i) for i in range(n)],
         positionDomain=[PositionDomain.TOTAL_OPENING]*n,
         torqueDomain=[TorqueDomain.VENDOR_UNCONFIRMED]*n,
@@ -244,7 +245,9 @@ class EndEffectorCodecTest(unittest.TestCase):
 
     def test_all_axis_vector_lengths_and_capability_sets_are_checked(self):
         info = decode('info', info_object())
-        for changed in ({'position_domain': ()}, {'supported_modes': (1,)},
+        codec.validate_info(dataclasses.replace(info, capability_flags=1 << 31))
+        for changed in ({'capability_flags': -1}, {'capability_flags': 1 << 32},
+                        {'position_domain': ()}, {'supported_modes': (1,)},
                         {'is_mock': ()}, {'is_mock': (1,)}, {'pos_max': ()},
                         {'supported_state_fields': (Field.MODE,)},
                         {'supported_command_fields': (Field.TEMPERATURE,)}):
@@ -308,7 +311,7 @@ class EndEffectorCodecTest(unittest.TestCase):
         for changed in ({'mode': (0,)}, {'mode': (31,)}, {'mode': (True,)},
                         {'command_fields': (Field.TEMPERATURE,)}, {'command_fields': (0,)},
                         {'pos': ()}, {'pos': (math.nan,)}, {'pos': (math.inf,)},
-                        {'pos': (.125,)}, {'vel_limit': (-.1,)}, {'pos': None},
+                        {'pos': (-math.inf,)}, {'pos': None},
                         {'current': (1e100,), 'command_fields': (Field.CURRENT,)}):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 codec.prepare_target(info, dataclasses.replace(target(), **changed))
@@ -331,8 +334,8 @@ class EndEffectorCodecTest(unittest.TestCase):
         prepared = codec.prepare_target(info, EndEffectorTarget((ControlMode.POSITION_TORQUE,),
             (Field.CURRENT | Field.VEL,), current=(.125,), vel=(-.03125,)))
         self.assertEqual((prepared.current, prepared.vel), ((.125,), (-.03125,)))
-        with self.assertRaises(ValueError):
-            codec.prepare_target(info, dataclasses.replace(prepared, current=(125.,)))
+        self.assertEqual(codec.prepare_target(
+            info, dataclasses.replace(prepared, current=(125.,))).current, (125.,))
 
     def test_current_mode_and_per_axis_mode_field_mutual_exclusion(self):
         obj = info_object(n=6)
@@ -372,7 +375,7 @@ class EndEffectorCodecTest(unittest.TestCase):
                               vel_limit=(0.05,) * 6, current=(0.4,) * 6),
             EndEffectorTarget((ControlMode.POSITION,) * 6, (Field.POS | Field.CURRENT, 0, 0, 0, 0, 0),
                               pos=(0.02,) * 6, current=(0.4,) * 6),
-            EndEffectorTarget(modes, fields, current=(1.5, 0.0, 0.4, 0.4, 0.4, 0.4)),
+            EndEffectorTarget(modes, fields, current=(math.inf, 0.0, 0.4, 0.4, 0.4, 0.4)),
         )
         for bad in bad_targets:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -417,24 +420,69 @@ class EndEffectorCodecTest(unittest.TestCase):
             applied_session_id=0, applied_sequence=0, ts_first_output_us=0)
         codec.validate_state(info, cleared)
 
-    def test_each_command_field_keeps_its_own_limit_and_validity(self):
+    def test_known_models_forward_finite_values_and_still_require_proven_limits(self):
         info = decode('info', info_object())
-        cases = (('pos', Field.POS, .0625, .125),
-                 ('vel', Field.VEL, -.125, -.126),
-                 ('vel_limit', Field.VEL_LIMIT, .125, -.001),
-                 ('tau', Field.TAU, -.5, -.501),
-                 ('current', Field.CURRENT, .25, .251))
-        for name, bit, valid, outside in cases:
-            with self.subTest(field=name):
-                target_value = EndEffectorTarget((ControlMode.POSITION_TORQUE,),
-                    (bit,), **{name: (valid,)})
-                prepared = codec.prepare_target(info, target_value)
-                self.assertEqual(getattr(prepared, name), (valid,))
-                with self.assertRaisesRegex(ValueError, 'outside declared SI limits'):
-                    codec.prepare_target(info, dataclasses.replace(target_value, **{name: (outside,)}))
-                missing = dataclasses.replace(info, valid_limits=(info.valid_limits[0] & ~bit,))
-                with self.assertRaisesRegex(ValueError, 'no proven limit'):
-                    codec.prepare_target(missing, target_value)
+        cases = (('pos', Field.POS, .125),
+                 ('vel', Field.VEL, -.25),
+                 ('vel_limit', Field.VEL_LIMIT, -.125),
+                 ('tau', Field.TAU, -1.),
+                 ('current', Field.CURRENT, .5))
+        bindings = codec.load_bindings()
+        for model in (DeviceModel.BRAINCO_REVO2, DeviceModel.LINKER_L6,
+                      DeviceModel.AGX, DeviceModel.AGILINK_OP3):
+            model_info = dataclasses.replace(info, device_model=model)
+            for name, bit, outside in cases:
+                with self.subTest(model=model, field=name):
+                    target_value = EndEffectorTarget((ControlMode.POSITION_TORQUE,),
+                        (bit,), **{name: (outside,)})
+                    prepared = codec.prepare_target(model_info, target_value)
+                    submission = EndEffectorSubmission(100, 7, 1, 13, CommandKey(17, 19), prepared)
+                    builder = flatbuffers.Builder(1)
+                    builder.Finish(codec.fill_command(bindings, submission, builder, 0))
+                    wire = bindings.EndEffectorCmd.EndEffectorCmd.GetRootAs(builder.Output())
+                    self.assertEqual(getattr(codec.decode_cmd(wire).target, name), (outside,))
+                    for value in (math.nan, math.inf, -math.inf):
+                        invalid = dataclasses.replace(target_value, **{name: (value,)})
+                        with self.assertRaisesRegex(ValueError, 'finite'):
+                            codec.prepare_target(model_info, invalid)
+                    missing = dataclasses.replace(model_info, valid_limits=(info.valid_limits[0] & ~bit,))
+                    with self.assertRaisesRegex(ValueError, 'no proven limit'):
+                        codec.prepare_target(missing, target_value)
+
+    def test_controlled_six_axis_current_preserves_a_finite_nonzero_aux(self):
+        obj = info_object(n=6)
+        obj.deviceModel = DeviceModel.BRAINCO_REVO2
+        obj.capabilityFlags = EndpointCapability.CONTROLLED_6AXIS_CURRENT
+        obj.supportedModes = [(1 << ControlMode.CURRENT)] * 6
+        obj.supportedModes[1] = 1 << ControlMode.POSITION
+        obj.supportedCommandFields = [Field.CURRENT] * 6
+        obj.supportedCommandFields[1] = Field.POS
+        info = decode('info', obj)
+        self.assertEqual(info.capability_flags, 1)
+        flag = EndEffectorCommandFlag.CONTROLLED_6AXIS_CURRENT
+        values = (.125, -2.5, .25, .125, .25, 0.)
+        target_value = EndEffectorTarget((ControlMode.CURRENT,) * 6,
+                                        (Field.CURRENT,) * 6, current=values, command_flags=flag)
+        prepared = codec.prepare_target(info, target_value)
+        binding = codec.load_bindings()
+        submission = EndEffectorSubmission(100, 7, 1, 13, CommandKey(17, 19), prepared)
+        builder = flatbuffers.Builder(1)
+        builder.Finish(codec.fill_command(binding, submission, builder, 0))
+        wire = binding.EndEffectorCmd.EndEffectorCmd.GetRootAs(builder.Output())
+        self.assertEqual(wire.CommandFlags(), 1)
+        self.assertEqual(wire.Axes(1).Current(), -2.5)
+        self.assertEqual(codec.decode_cmd(wire).target.current, values)
+        for endpoint, invalid in (
+            (dataclasses.replace(info, capability_flags=0), target_value),
+            (dataclasses.replace(info, device_model=DeviceModel.AGX), target_value),
+            (info, dataclasses.replace(target_value, command_flags=flag | 2)),
+            (info, dataclasses.replace(target_value, command_flags=0)),
+            (info, dataclasses.replace(target_value, mode=(ControlMode.POSITION,) * 6)),
+            (info, dataclasses.replace(target_value, command_fields=(Field.CURRENT | Field.TAU,) * 6)),
+            (info, dataclasses.replace(target_value, current=(0., math.nan, 0., 0., 0., 0.))),
+        ):
+            with self.subTest(endpoint=endpoint.device_model, invalid=invalid), self.assertRaises(ValueError):
+                codec.prepare_target(endpoint, invalid)
 
     def test_unsupported_columns_stay_empty_and_unknown_read_enums_stay_unknown(self):
         obj = info_object()
@@ -446,7 +494,10 @@ class EndEffectorCodecTest(unittest.TestCase):
         info = decode('info', obj)
         codec.validate_info(info)
         self.assertEqual(info.device_model, 65535)
-        prepared = codec.prepare_target(info, target())
+        for model in (DeviceModel.UNKNOWN, 65535):
+            with self.assertRaisesRegex(ValueError, "unsupported device model"):
+                codec.prepare_target(dataclasses.replace(info, device_model=model), target())
+        prepared = codec.prepare_target(dataclasses.replace(info, device_model=DeviceModel.AGX), target())
         self.assertEqual((prepared.vel, prepared.tau, prepared.current), ((), (), ()))
         state = state_object()
         state.axes[0].validFields = Field.POS

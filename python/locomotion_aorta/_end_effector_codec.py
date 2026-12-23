@@ -10,7 +10,8 @@ from types import SimpleNamespace
 from ._body_codec import _dto, _getter, _text
 from .transport import AortaBindingsUnavailableError
 from .end_effector_types import (
-    CommandKey, ControlMode, EE_INFO_PROTOCOL_VERSION,
+    CommandKey, ControlMode, DeviceModel, EndEffectorCommandFlag, EndpointCapability,
+    EE_INFO_PROTOCOL_VERSION,
     EE_STATE_PROTOCOL_VERSION, EE_TOUCH_PROTOCOL_VERSION, EE_CMD_PROTOCOL_VERSION,
     EE_SET_TOUCH_REQUEST_VERSION, EE_SET_TOUCH_RESPONSE_VERSION, EndEffectorInfo,
     EndEffectorState, EndEffectorTarget, EndEffectorTouch,
@@ -26,6 +27,10 @@ _STATE_FIELDS = Field.POS | Field.VEL | Field.TAU | Field.CURRENT | Field.TEMPER
 _LIMIT_FIELDS = Field.POS | Field.VEL | Field.VEL_LIMIT | Field.TAU | Field.CURRENT
 _KNOWN_FIELDS = _COMMAND_FIELDS | _STATE_FIELDS
 _SUPPORTED_MODES = (ControlMode.POSITION, ControlMode.POSITION_TORQUE, ControlMode.CURRENT)
+_SUPPORTED_MODELS = (DeviceModel.BRAINCO_REVO2, DeviceModel.LINKER_L6,
+                     DeviceModel.AGX, DeviceModel.AGILINK_OP3)
+_REVO2_AXIS_COUNT = 6
+_REVO2_AUX_AXIS = 1
 _POSITION_FORBIDDEN_FIELDS = Field.TAU | Field.CURRENT
 _CURRENT_FORBIDDEN_FIELDS = Field.POS | Field.VEL | Field.VEL_LIMIT | Field.TAU
 _LIMITS = (
@@ -219,6 +224,7 @@ def validate_info(info):
     if not n or any(not isinstance(v, str) or not v.strip() for v in info.axis_names) or len(set(info.axis_names)) != n:
         raise ValueError('axis_names must be nonempty and unique')
     _uint_fields(info, (('device_model', 16), ('identity_valid_mask', 8),
+                        ('capability_flags', 32),
                         ('time_valid_mask', 8),
                         ('ts_descriptor_acquired_us', 64), ('ts_state_pub_us', 64)))
     for name, bits in (('position_domain', 8), ('torque_domain', 8), ('supported_modes', 32),
@@ -354,17 +360,33 @@ def validate_touch(info, touch):
                              ('direction_flags', 16), ('validity', 8)))
 
 
-def prepare_target(info, target):
+def _controlled_current(flags):
+    _uint(flags, 32, 'command_flags')
+    if flags & ~EndEffectorCommandFlag.CONTROLLED_6AXIS_CURRENT:
+        raise ValueError('unsupported command_flags')
+    return flags == EndEffectorCommandFlag.CONTROLLED_6AXIS_CURRENT
+
+
+def prepare_target(info, target, *, strict_limits=False):
     if not isinstance(target, EndEffectorTarget):
         raise ValueError('target must be EndEffectorTarget')
     n = len(info.axis_names)
     _tuple(target.mode, n, 'mode'); _tuple(target.command_fields, n, 'command_fields')
     if not any(target.command_fields):
         raise ValueError('target has no requested command fields')
+    controlled = _controlled_current(target.command_flags)
+    if controlled and (info.device_model != DeviceModel.BRAINCO_REVO2 or
+                       not info.capability_flags & EndpointCapability.CONTROLLED_6AXIS_CURRENT or
+                       n != _REVO2_AXIS_COUNT):
+        raise ValueError('controlled current requires a six-axis BrainCo endpoint with capability')
     for i, (mode, mask) in enumerate(zip(target.mode, target.command_fields)):
         _uint(mode, 16, 'mode'); _uint(mask, 32, 'command_fields')
         if mask and info.is_mock[i]:
             raise ValueError('target axis has no physical device')
+        if controlled and (mode != ControlMode.CURRENT or mask != Field.CURRENT):
+            raise ValueError('controlled current requires CURRENT only on all six axes')
+        if controlled and i == _REVO2_AUX_AXIS:
+            continue  # The endpoint bit authorizes AUX in this batch only.
         if mode not in _SUPPORTED_MODES or not info.supported_modes[i] & (1 << mode):
             raise ValueError('unsupported mode')
         if mask & ~_COMMAND_FIELDS or mask & ~info.supported_command_fields[i]:
@@ -373,6 +395,8 @@ def prepare_target(info, target):
             raise ValueError('CURRENT mode requires Field.CURRENT and forbids position/velocity/torque fields')
         if mode == ControlMode.POSITION and (mask & _POSITION_FORBIDDEN_FIELDS):
             raise ValueError('POSITION mode forbids torque/current fields')
+    if info.device_model not in _SUPPORTED_MODELS:
+        raise ValueError('unsupported device model')
     columns = {}
     for name, bit in _COMMAND_COLUMNS:
         values = getattr(target, name)
@@ -382,7 +406,10 @@ def prepare_target(info, target):
                 raise ValueError('selected column is missing: ' + name)
             values = (0.0,) * n if supported else ()
         _tuple(values, n if supported else 0, name)
-        _, lower, upper = next(row for row in _LIMITS if row[0] == bit)
+        if strict_limits and values:
+            _, lower, upper = next(row for row in _LIMITS if row[0] == bit)
+            minimums = (0.0,) * n if lower is None else getattr(info, lower)
+            maximums = getattr(info, upper)
         for i, value in enumerate(values):
             _finite(value, name)
             if not target.command_fields[i] & bit:
@@ -395,8 +422,7 @@ def prepare_target(info, target):
             if bit == Field.TAU and info.torque_domain[i] not in (
                     TorqueDomain.JOINT_AXIS, TorqueDomain.MOTOR_SHAFT, TorqueDomain.VENDOR_UNCONFIRMED):
                 raise ValueError('torque quantity has no declared domain')
-            minimum = 0.0 if lower is None else getattr(info, lower)[i]
-            if not minimum <= value <= getattr(info, upper)[i]:
+            if strict_limits and not minimums[i] <= value <= maximums[i]:
                 raise ValueError(name + ' is outside declared SI limits')
         columns[name] = values
     return replace(target, **columns)
@@ -449,6 +475,7 @@ def _validate_command_envelope(command):
     validate_observations(command.runtime_id, command.input_observations)
     _uint(command.ts_client_created_us, 64, 'ts_client_created_us')
     _uint(command.ts_client_send_us, 64, 'ts_client_send_us')
+    _controlled_current(command.target.command_flags)
 
 
 def decode_cmd(view):
@@ -465,6 +492,7 @@ def decode_cmd(view):
         raise ValueError('EndEffectorCmd requires fixed axes')
     target = EndEffectorTarget(tuple(axis.Mode() for axis in axes),
                               tuple(axis.CommandFields() for axis in axes),
+                              command_flags=view.CommandFlags(),
                               **{name: tuple(getattr(axis, _getter(name))() for axis in axes)
                                  for name, _ in _COMMAND_COLUMNS})
     command = _dto(view, EndEffectorSubmission, runtime_id=runtime,
@@ -512,6 +540,8 @@ def fill_command(bindings, command, builder, header):
         module.EndEffectorCmdAddControlId(builder, command.control_id)
         module.EndEffectorCmdAddTsClientCreatedUs(builder, command.ts_client_created_us)
         module.EndEffectorCmdAddTsClientSendUs(builder, command.ts_client_send_us)
+        if target.command_flags:
+            module.EndEffectorCmdAddCommandFlags(builder, target.command_flags)
         return module.EndEffectorCmdEnd(builder)
     finally:
         builder.ForceDefaults(previous)

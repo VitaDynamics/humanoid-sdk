@@ -512,6 +512,68 @@ inline const char *EnumNameAxisMotorState(AxisMotorState e) {
   }
 }
 
+/// Bits advertised by EndEffectorInfo.capability_flags.
+enum EndpointCapability : uint32_t {
+  EndpointCapability_NONE = 0,
+  EndpointCapability_CONTROLLED_6AXIS_CURRENT = 1,
+  EndpointCapability_MIN = EndpointCapability_NONE,
+  EndpointCapability_MAX = EndpointCapability_CONTROLLED_6AXIS_CURRENT
+};
+
+inline const EndpointCapability (&EnumValuesEndpointCapability())[2] {
+  static const EndpointCapability values[] = {
+    EndpointCapability_NONE,
+    EndpointCapability_CONTROLLED_6AXIS_CURRENT
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesEndpointCapability() {
+  static const char * const names[3] = {
+    "NONE",
+    "CONTROLLED_6AXIS_CURRENT",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameEndpointCapability(EndpointCapability e) {
+  if (::flatbuffers::IsOutRange(e, EndpointCapability_NONE, EndpointCapability_CONTROLLED_6AXIS_CURRENT)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesEndpointCapability()[index];
+}
+
+/// Opt-in bits carried by EndEffectorCmd.command_flags.
+enum EndEffectorCommandFlag : uint32_t {
+  EndEffectorCommandFlag_NONE = 0,
+  EndEffectorCommandFlag_CONTROLLED_6AXIS_CURRENT = 1,
+  EndEffectorCommandFlag_MIN = EndEffectorCommandFlag_NONE,
+  EndEffectorCommandFlag_MAX = EndEffectorCommandFlag_CONTROLLED_6AXIS_CURRENT
+};
+
+inline const EndEffectorCommandFlag (&EnumValuesEndEffectorCommandFlag())[2] {
+  static const EndEffectorCommandFlag values[] = {
+    EndEffectorCommandFlag_NONE,
+    EndEffectorCommandFlag_CONTROLLED_6AXIS_CURRENT
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesEndEffectorCommandFlag() {
+  static const char * const names[3] = {
+    "NONE",
+    "CONTROLLED_6AXIS_CURRENT",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameEndEffectorCommandFlag(EndEffectorCommandFlag e) {
+  if (::flatbuffers::IsOutRange(e, EndEffectorCommandFlag_NONE, EndEffectorCommandFlag_CONTROLLED_6AXIS_CURRENT)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesEndEffectorCommandFlag()[index];
+}
+
 FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) AxisCommand FLATBUFFERS_FINAL_CLASS {
  private:
   uint32_t command_fields_;

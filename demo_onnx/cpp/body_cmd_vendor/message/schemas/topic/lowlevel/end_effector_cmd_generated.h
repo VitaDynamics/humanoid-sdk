@@ -36,7 +36,8 @@ struct EndEffectorCmd FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_INPUT_OBSERVATIONS = 18,
     VT_TS_CLIENT_CREATED_US = 20,
     VT_TS_CLIENT_SEND_US = 22,
-    VT_AXES = 24
+    VT_AXES = 24,
+    VT_COMMAND_FLAGS = 26
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
@@ -89,6 +90,10 @@ struct EndEffectorCmd FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const ::flatbuffers::Vector<const lowlevel::ee::AxisCommand *> *axes() const {
     return GetPointer<const ::flatbuffers::Vector<const lowlevel::ee::AxisCommand *> *>(VT_AXES);
   }
+  /// EndEffectorCommandFlag bits; zero preserves the existing command semantics.
+  uint32_t command_flags() const {
+    return GetField<uint32_t>(VT_COMMAND_FLAGS, 0);
+  }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -106,6 +111,7 @@ struct EndEffectorCmd FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint64_t>(verifier, VT_TS_CLIENT_SEND_US, 8) &&
            VerifyOffset(verifier, VT_AXES) &&
            verifier.VerifyVector(axes()) &&
+           VerifyField<uint32_t>(verifier, VT_COMMAND_FLAGS, 4) &&
            verifier.EndTable();
   }
 };
@@ -147,6 +153,9 @@ struct EndEffectorCmdBuilder {
   void add_axes(::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::ee::AxisCommand *>> axes) {
     fbb_.AddOffset(EndEffectorCmd::VT_AXES, axes);
   }
+  void add_command_flags(uint32_t command_flags) {
+    fbb_.AddElement<uint32_t>(EndEffectorCmd::VT_COMMAND_FLAGS, command_flags, 0);
+  }
   explicit EndEffectorCmdBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -170,12 +179,14 @@ inline ::flatbuffers::Offset<EndEffectorCmd> CreateEndEffectorCmd(
     ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::SampleRef *>> input_observations = 0,
     uint64_t ts_client_created_us = 0,
     uint64_t ts_client_send_us = 0,
-    ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::ee::AxisCommand *>> axes = 0) {
+    ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::ee::AxisCommand *>> axes = 0,
+    uint32_t command_flags = 0) {
   EndEffectorCmdBuilder builder_(_fbb);
   builder_.add_ts_client_send_us(ts_client_send_us);
   builder_.add_ts_client_created_us(ts_client_created_us);
   builder_.add_control_id(control_id);
   builder_.add_runtime_id(runtime_id);
+  builder_.add_command_flags(command_flags);
   builder_.add_axes(axes);
   builder_.add_input_observations(input_observations);
   builder_.add_key(key);
@@ -198,7 +209,8 @@ inline ::flatbuffers::Offset<EndEffectorCmd> CreateEndEffectorCmdDirect(
     const std::vector<lowlevel::SampleRef> *input_observations = nullptr,
     uint64_t ts_client_created_us = 0,
     uint64_t ts_client_send_us = 0,
-    const std::vector<lowlevel::ee::AxisCommand> *axes = nullptr) {
+    const std::vector<lowlevel::ee::AxisCommand> *axes = nullptr,
+    uint32_t command_flags = 0) {
   auto input_observations__ = input_observations ? _fbb.CreateVectorOfStructs<lowlevel::SampleRef>(*input_observations) : 0;
   auto axes__ = axes ? _fbb.CreateVectorOfStructs<lowlevel::ee::AxisCommand>(*axes) : 0;
   return lowlevel::ee::CreateEndEffectorCmd(
@@ -213,7 +225,8 @@ inline ::flatbuffers::Offset<EndEffectorCmd> CreateEndEffectorCmdDirect(
       input_observations__,
       ts_client_created_us,
       ts_client_send_us,
-      axes__);
+      axes__,
+      command_flags);
 }
 
 inline const lowlevel::ee::EndEffectorCmd *GetEndEffectorCmd(const void *buf) {

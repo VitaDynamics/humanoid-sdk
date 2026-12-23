@@ -18,8 +18,10 @@ python examples/end_effector/omnipicker3.py --dry-run --ee-only --side left --gr
 ## 目标和反馈
 
 - --left-pos／--right-pos：完整 N 项；--left-unit／--right-unit 显式 m 或 rad。m 为总开口，不是单指 mm。
-- --left-current-a／--right-current-a：A（纯 SI 安培，不提供归一化 0..1000 模式），须为本台 Info 允许字段／模式／范围；省略无意图，显式 0 不改成默认电流。
-- `ControlMode.CURRENT`（3）与逐轴模式互斥：仅支持 `ControlMode.CURRENT` 的轴（例如 BrainCo Revo2 的 5 个屈伸轴 `0,2,3,4,5`，不含轴 1 `thumb_roll_joint`）可在 `CURRENT` 模式下仅选 `Field.CURRENT`（禁止与 `POS`/`VEL`/`VEL_LIMIT`/`TAU` 混用）；`POSITION` 模式禁止 `TAU`/`CURRENT`；`POSITION_TORQUE` 保持 OP3/AGX 既有行为。BrainCo Revo2 轴 1（拇指侧摆）仅支持 `POSITION`，混控抓取时须留空未选或仅发位置目标。
+- --left-current-a／--right-current-a：A（纯 SI 安培，不提供归一化 0..1000 模式），须为本台 Info 允许的字段和模式；省略无意图，显式 0 不改成默认电流。
+- `ControlMode.CURRENT`（3）与逐轴模式互斥：普通模式中，仅支持 `ControlMode.CURRENT` 的轴（例如 BrainCo Revo2 的 5 个屈伸轴 `0,2,3,4,5`，不含轴 1 `thumb_roll_joint`）可在 `CURRENT` 模式下仅选 `Field.CURRENT`（禁止与 `POS`/`VEL`/`VEL_LIMIT`/`TAU` 混用）；`POSITION` 模式禁止 `TAU`/`CURRENT`；`POSITION_TORQUE` 保持 OP3/AGX 既有行为。普通混控抓取中，BrainCo Revo2 轴 1（拇指侧摆）须留空未选或仅发位置目标。
+- SDK 1.0.4rc1 / Schema 0.1.10 可读取 `EndEffectorInfo.capability_flags`。BrainCo Revo2 声明 `EndpointCapability.CONTROLLED_6AXIS_CURRENT` 时，可设置 `EndEffectorTarget.command_flags` 为 `EndEffectorCommandFlag.CONTROLLED_6AXIS_CURRENT`（两者均为 1）。六轴均须设为 `ControlMode.CURRENT` 并只选 `Field.CURRENT`。通过 `current` 传 SI 安培，包含轴 1 的有限非零电流。枚举在 `locomotion_aorta.end_effector_types`。
+- SDK 编解码保留四款已支持末端的有限超界值，配套服务端执行限幅。示例自身的输入范围提示及保护继续适用。
 - **BrainCo Revo2 电流模式 500 ms 保活契约**：任意轴处于 `ControlMode.CURRENT` 时，调用方须在 500 ms 内周期重发电流目标；超时后驱动执行方案 A 安全撤防（反馈新鲜时按实测位置发 `1022` 原地保位，反馈陈旧时兜底发 `1040(0)` 卸力）并清零 `EndEffectorState.applied_key_valid`。
 - --left-vel-limit／--right-vel-limit 是非负速度限制，不是有符号速度目标。tau 与 current 不推算。
 - 通用例程为支持速度限制的非 OP3 角度端点保留 float32 的 20°/s 默认值，仍须落在各轴真实范围；不合法时显式提供合法数组。总开口的该默认值为 0（保留机器人默认），OP3 不自动注入速度限制。不要把这些例程选择误当 SDK DTO 的通用默认值。

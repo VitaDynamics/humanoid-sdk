@@ -296,12 +296,15 @@ uint64_t EEId(py::handle value) {
   return py::cast<uint64_t>(value);
 }
 
+constexpr uint32_t kKnownEECommandFlags =
+    lowlevel::ee::EndEffectorCommandFlag_CONTROLLED_6AXIS_CURRENT;
+
 template <typename Axis, typename Sample>
 void WriteEE(flatbuffers::FlatBufferBuilder& builder, size_t n, size_t k,
              Axis axis, Sample sample, uint64_t runtime, uint32_t layout,
              uint8_t side, uint64_t control, const lowlevel::CommandKey& key,
              uint64_t created, uint64_t sent, uint64_t stamp,
-             const std::string& node, uint64_t sequence) {
+             const std::string& node, uint64_t sequence, uint32_t command_flags) {
   const auto name = node.empty() ? flatbuffers::Offset<flatbuffers::String>()
                                  : builder.CreateString(node);
   aorta::sys::AortaHeaderBuilder header(builder);
@@ -331,6 +334,7 @@ void WriteEE(flatbuffers::FlatBufferBuilder& builder, size_t n, size_t k,
   command.add_control_id(control);
   command.add_ts_client_created_us(created);
   command.add_ts_client_send_us(sent);
+  if (command_flags != 0) command.add_command_flags(command_flags);
   builder.ForceDefaults(false);
   builder.Finish(command.Finish());
 }
@@ -357,14 +361,17 @@ class EECommandContext {
     }
     BodyAllocator allocation(0, "EndEffectorCmd");
     // The same writer sizes the actual frozen N/K/node, including scratch,
-    // vectors, tables and all zero/nonzero Header-presence combinations.
+    // vectors, tables and all zero/nonzero header and flag combinations.
     for (uint64_t stamp : {uint64_t{0}, uint64_t{1}}) {
       for (uint64_t sequence : {uint64_t{0}, uint64_t{1}}) {
-        flatbuffers::FlatBufferBuilder builder(256, &allocation);
-        WriteEE(builder, n_, sources_.size(),
-                [](size_t) { return lowlevel::ee::AxisCommand(); },
-                [](size_t) { return lowlevel::SampleRef(); }, runtime_, layout_,
-                side_, 0, lowlevel::CommandKey(), 0, 0, stamp, header_.Node(), sequence);
+        for (uint32_t flags : {uint32_t{0}, kKnownEECommandFlags}) {
+          flatbuffers::FlatBufferBuilder builder(256, &allocation);
+          WriteEE(builder, n_, sources_.size(),
+                  [](size_t) { return lowlevel::ee::AxisCommand(); },
+                  [](size_t) { return lowlevel::SampleRef(); }, runtime_, layout_,
+                  side_, 0, lowlevel::CommandKey(), 0, 0, stamp,
+                  header_.Node(), sequence, flags);
+        }
       }
     }
     capacity_ = allocation.Maximum();
@@ -400,6 +407,16 @@ class EECommandContext {
     const auto created = EEId(command.attr("ts_client_created_us"));
     const auto sent = EEId(command.attr("ts_client_send_us"));
     const auto target = command.attr("target");
+    const auto flags_value = target.attr("command_flags");
+    if (!PyLong_CheckExact(flags_value.ptr()))
+      throw py::value_error("command_flags must be uint32");
+    int overflow = 0;
+    const auto flags = PyLong_AsLongLongAndOverflow(flags_value.ptr(), &overflow);
+    if (overflow || flags < 0 || flags > UINT32_MAX)
+      throw py::value_error("command_flags must be uint32");
+    const auto command_flags = static_cast<uint32_t>(flags);
+    if (command_flags & ~kKnownEECommandFlags)
+      throw py::value_error("unsupported command_flags");
     const auto mode = target.attr("mode").cast<py::tuple>();
     const auto fields = target.attr("command_fields").cast<py::tuple>();
     if (mode.size() != n_ || fields.size() != n_)
@@ -471,7 +488,8 @@ class EECommandContext {
       return lowlevel::SampleRef(stream, side, EEId(sample.attr("sample_id")),
                                     EEId(sample.attr("source_time_us")), validity);
     }, runtime_, layout_, side_, control, command_key, created, sent,
-       static_cast<uint64_t>(header.publish_stamp_ns), header_.Node(), header.sequence);
+       static_cast<uint64_t>(header.publish_stamp_ns), header_.Node(),
+       header.sequence, command_flags);
     if (capture)
       sink->command(sink->owner, (*captured)[0], (*captured)[1], trace_begin,
                     lt::NowUs());

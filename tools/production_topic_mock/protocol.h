@@ -14,6 +14,10 @@ inline constexpr int kControlErrorLayoutMismatch = 1010;
 inline constexpr uint16_t kEEModePosition = 1;
 inline constexpr uint16_t kEEModePositionTorque = 2;
 inline constexpr uint16_t kEEModeCurrent = 3;
+inline constexpr uint16_t kEEModelBrainCoRevo2 = 1;
+inline constexpr uint32_t kEEControlled6AxisCurrent = 1u;
+inline constexpr size_t kEERevo2AxisCount = 6;
+inline constexpr size_t kEERevo2AuxAxis = 1;
 inline constexpr uint32_t kEEFieldPos = 1u << 0;
 inline constexpr uint32_t kEEFieldVel = 1u << 1;
 inline constexpr uint32_t kEEFieldVelLimit = 1u << 2;
@@ -81,6 +85,7 @@ struct EEInfo {
   uint16_t device_model = 0;
   uint32_t layout_id = 0;
   bool touch_available = false;
+  uint32_t capability_flags = 0;
   std::vector<EEAxis> axes;
   std::vector<std::pair<uint8_t, uint8_t>> observation_sources;
 };
@@ -103,6 +108,7 @@ struct EECommand {
   // POS, VEL, VEL_LIMIT, TAU, CURRENT: one stored value per axis.
   std::array<std::vector<float>, 5> columns;
   std::vector<EEObservation> observations;
+  uint32_t command_flags = 0;
 };
 struct EESnapshot {
   EEInfo info;

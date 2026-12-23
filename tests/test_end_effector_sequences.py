@@ -176,7 +176,16 @@ class RobotProducedEndEffectorSequenceTest(unittest.TestCase):
 
     def test_actual_robot_touch_disable_replay_and_true_next_sample(self):
         from lowlevel.ee.TouchSensorType import TouchSensorType
+        from locomotion_aorta._end_effector_codec import prepare_target
+        from locomotion_aorta.end_effector_types import EndEffectorCommandFlag, EndpointCapability
+
         info = self.feed('info', 'brainco/info.fb')
+        self.assertTrue(info.capability_flags & EndpointCapability.CONTROLLED_6AXIS_CURRENT)
+        currents = (0., -.5, 0., 0., 0., 0.)
+        batch = EndEffectorTarget((ControlMode.CURRENT,) * 6, (Field.CURRENT,) * 6,
+                                  current=currents,
+                                  command_flags=EndEffectorCommandFlag.CONTROLLED_6AXIS_CURRENT)
+        self.assertEqual(prepare_target(info, batch).current, currents)
         self.assertEqual(len(info.axis_names), 6)
         for i in range(6):
             has_current_mode = bool(info.supported_modes[i] & (1 << ControlMode.CURRENT))
