@@ -94,6 +94,7 @@ struct EndEffectorInfoMsg {
   std::optional<std::uint64_t> ts_descriptor_acquired_us;
   std::optional<std::uint64_t> ts_state_pub_us;
   std::optional<std::uint8_t> time_valid_mask;
+  std::optional<std::uint32_t> capability_flags;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_LOWLEVEL_EE_ENDEFFECTORINFOMSG_DEFINED
 
@@ -459,6 +460,9 @@ inline flatbuffers::Offset<lowlevel::ee::EndEffectorInfo> BuildEndEffectorInfoTy
   }
   if (msg.time_valid_mask.has_value()) {
     root_builder.add_time_valid_mask(msg.time_valid_mask.value());
+  }
+  if (msg.capability_flags.has_value()) {
+    root_builder.add_capability_flags(msg.capability_flags.value());
   }
   return root_builder.Finish();
 }

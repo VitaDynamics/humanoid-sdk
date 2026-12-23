@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.4rc1 — controlled six-axis current and end-effector range handling
+
+- Pin official humanoid messages 0.1.10 with Aorta 2026.11.23 (ABI 15).
+  Refresh seven BFBS digests and the matching C++ headers and producer fixtures.
+- Expose end-effector capability and command flags. A capable BrainCo Revo2
+  accepts a six-axis CURRENT batch with finite thumb AUX current.
+- Preserve finite out-of-range values for BrainCo Revo2, Linker L6, AGX and OP3
+  on the wire for server-side limiting. The SDK still validates structure,
+  capability, mode and finite values.
+
 ## 1.0.3rc1 — B-sample layout_fingerprint handshake and BrainCo Revo2 adaptive grasp
 
 Python package `1.0.3rc1`, release tag `v1.0.3-rc.1`.

@@ -31,7 +31,11 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(manifest["control_request_version"], 4)
         self.assertIn(f'version = "{manifest["sdk_version"]}"',
                       (ROOT / "pyproject.toml").read_text())
-        self.assertEqual(manifest["sdk_version"], "1.0.3rc1")
+        self.assertEqual(manifest["sdk_version"], "1.0.4rc1")
+        self.assertEqual(manifest["humanoid_msgs_version"], "0.1.10")
+        self.assertEqual(manifest["dependency_release_tag"], "deps-aorta-2026.11.23-schema-0.1.10")
+        self.assertEqual(manifest["wheel_sha256"]["vbot_humanoid_msgs-0.1.10-py3-none-any.whl"],
+                         "a3d00d77b3ce00975ffd2541fcf5909fbd7ce08587f8ebe1769d726f766917fa")
         self.assertEqual(set(manifest["schema_sha256"]), {
             "body_cmd", "body_state", "control_ack", "control_request", "control_status",
             "end_effector_cmd", "end_effector_info", "end_effector_set_touch",

@@ -59,7 +59,8 @@ struct EndEffectorInfo FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_IS_MOCK = 58,
     VT_TS_DESCRIPTOR_ACQUIRED_US = 60,
     VT_TS_STATE_PUB_US = 62,
-    VT_TIME_VALID_MASK = 64
+    VT_TIME_VALID_MASK = 64,
+    VT_CAPABILITY_FLAGS = 66
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
@@ -210,6 +211,10 @@ struct EndEffectorInfo FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint8_t time_valid_mask() const {
     return GetField<uint8_t>(VT_TIME_VALID_MASK, 0);
   }
+  /// EndpointCapability bits; independent of supported_modes.
+  uint32_t capability_flags() const {
+    return GetField<uint32_t>(VT_CAPABILITY_FLAGS, 0);
+  }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -267,6 +272,7 @@ struct EndEffectorInfo FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint64_t>(verifier, VT_TS_DESCRIPTOR_ACQUIRED_US, 8) &&
            VerifyField<uint64_t>(verifier, VT_TS_STATE_PUB_US, 8) &&
            VerifyField<uint8_t>(verifier, VT_TIME_VALID_MASK, 1) &&
+           VerifyField<uint32_t>(verifier, VT_CAPABILITY_FLAGS, 4) &&
            verifier.EndTable();
   }
 };
@@ -368,6 +374,9 @@ struct EndEffectorInfoBuilder {
   void add_time_valid_mask(uint8_t time_valid_mask) {
     fbb_.AddElement<uint8_t>(EndEffectorInfo::VT_TIME_VALID_MASK, time_valid_mask, 0);
   }
+  void add_capability_flags(uint32_t capability_flags) {
+    fbb_.AddElement<uint32_t>(EndEffectorInfo::VT_CAPABILITY_FLAGS, capability_flags, 0);
+  }
   explicit EndEffectorInfoBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -411,11 +420,13 @@ inline ::flatbuffers::Offset<EndEffectorInfo> CreateEndEffectorInfo(
     ::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> is_mock = 0,
     uint64_t ts_descriptor_acquired_us = 0,
     uint64_t ts_state_pub_us = 0,
-    uint8_t time_valid_mask = 0) {
+    uint8_t time_valid_mask = 0,
+    uint32_t capability_flags = 0) {
   EndEffectorInfoBuilder builder_(_fbb);
   builder_.add_ts_state_pub_us(ts_state_pub_us);
   builder_.add_ts_descriptor_acquired_us(ts_descriptor_acquired_us);
   builder_.add_runtime_id(runtime_id);
+  builder_.add_capability_flags(capability_flags);
   builder_.add_is_mock(is_mock);
   builder_.add_touch_regions(touch_regions);
   builder_.add_current_max(current_max);
@@ -479,7 +490,8 @@ inline ::flatbuffers::Offset<EndEffectorInfo> CreateEndEffectorInfoDirect(
     const std::vector<uint8_t> *is_mock = nullptr,
     uint64_t ts_descriptor_acquired_us = 0,
     uint64_t ts_state_pub_us = 0,
-    uint8_t time_valid_mask = 0) {
+    uint8_t time_valid_mask = 0,
+    uint32_t capability_flags = 0) {
   auto firmware__ = firmware ? _fbb.CreateString(firmware) : 0;
   auto serial__ = serial ? _fbb.CreateString(serial) : 0;
   auto axis_names__ = axis_names ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*axis_names) : 0;
@@ -532,7 +544,8 @@ inline ::flatbuffers::Offset<EndEffectorInfo> CreateEndEffectorInfoDirect(
       is_mock__,
       ts_descriptor_acquired_us,
       ts_state_pub_us,
-      time_valid_mask);
+      time_valid_mask,
+      capability_flags);
 }
 
 /// Result for one endpoint slot; optional Info does not erase failures or side identity.

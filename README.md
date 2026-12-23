@@ -10,15 +10,15 @@
 
 ## 当前版本
 
-本次候选版本为 **1.0.3 RC1**：Python 包版本 `1.0.3rc1`，计划发行标签 `v1.0.3-rc.1`，不等同于 1.0.3 正式版。实际发布状态和下载文件以上方 Releases 页面为准。安装必须有匹配机器人版本的同版本 SDK wheel 和完整 bundle，不能把依赖预发布或源码版本当作已交付安装包。
+本次候选版本为 **1.0.4 RC1**：Python 包版本 `1.0.4rc1`，计划发行标签 `v1.0.4-rc.1`，不等同于 1.0.4 正式版。实际发布状态和下载文件以上方 Releases 页面为准。安装必须有匹配机器人版本的同版本 SDK wheel 和完整 bundle，不能把依赖预发布或源码版本当作已交付安装包。
 
 自 1.0.1 RC3 起包含 SDK #27 的显式 BodyCmd4 电机 A/B 命令及对应 MCAP 解析。
 默认 BodyCmd3 继续表示踝 PR；使用 v4 时须匹配固件的 `motor_theta` 配置。
 已发布的 1.0.1 RC2 安装包保持原有默认 v3 行为。
 
-1.0.3 RC1 配套正式人形消息包 `0.1.9`（`vbot-humanoid-msgs==0.1.9`）与正式 Aorta `2026.11.23`（ABI 15），
+1.0.4 RC1 配套正式人形消息包 `0.1.10`（`vbot-humanoid-msgs==0.1.10`）与正式 Aorta `2026.11.23`（ABI 15），
 包含显示消息绑定、屏幕控制、原始音频录制以及 A 样前视 960×768 原始 NV12 订阅（Aorta SHM 与 S100 本机 `hb_mem` 零拷贝 IPC）例程。既有 1.0.1 RC3 安装仍以原交付清单为准。
-屏幕例程还需要 Pillow。1.0.3 RC1 完整 bundle 计划附带双架构 Pillow wheel，
+屏幕例程还需要 Pillow。1.0.4 RC1 完整 bundle 计划附带双架构 Pillow wheel，
 可用 `python -m pip install --no-index --find-links ./wheelhouse Pillow==12.0.0` 安装。
 
 | 项目 | 支持范围 |
@@ -26,18 +26,18 @@
 | Python / 主机 | CPython 3.10.x；Linux x86_64 或 aarch64；发布基线 manylinux_2_35 |
 | Body | 默认 BodyCmd3（踝 PR）；显式 BodyCmd4（踝电机 AB）；BodyState3 / BodyInfo 始终为 PR；31 槽 |
 | Control | 请求、ACK、状态协议 4 |
-| EndEffector | Info1 / Cmd2 / State2 / Touch1；SetTouch2；支持 `ControlMode.CURRENT`（纯 SI 安培 `A`，无 0..1000 归一化；BrainCo Revo2 轴 1 仅 `POSITION`，电流模式须 500 ms 内周期保活，超时自动撤防） |
+| EndEffector | Info1 / Cmd2 / State2 / Touch1；SetTouch2；支持 `ControlMode.CURRENT`（纯 SI 安培 `A`，无 0..1000 归一化；BrainCo Revo2 支持能力位授权的 6 轴电流，电流模式须 500 ms 内周期保活，超时自动撤防） |
 | 依赖 | 固定组合见 `compatibility.json`；不跨代混装 |
 | native | SDK wheel 内置编解码和按需加载的 ONNX 组件，无纯 Python 降级包 |
 
 ## 安装与只读检查
 
-以下仅从已交付、确含 `1.0.3rc1` SDK wheel 的完整 bundle 根目录运行。SDK 默认在用户 PC；只有明确在 S100 本机运行时，先 source `/app/script/env.sh`，再激活 venv。使用新环境，保留旧安装。
+以下仅从已交付、确含 `1.0.4rc1` SDK wheel 的完整 bundle 根目录运行。SDK 默认在用户 PC；只有明确在 S100 本机运行时，先 source `/app/script/env.sh`，再激活 venv。使用新环境，保留旧安装。
 
 ```bash
 python3.10 -m venv venv
 source venv/bin/activate
-python -m pip install --no-index --find-links ./wheelhouse 'locomotion-aorta[trace]==1.0.3rc1'
+python -m pip install --no-index --find-links ./wheelhouse 'locomotion-aorta[trace]==1.0.4rc1'
 python -m pip check
 python examples/body_state_subscriber/body_state_subscriber.py --help
 ```
@@ -71,7 +71,7 @@ python examples/body_state_subscriber/body_state_subscriber.py --group "$AORTA_G
 
 ## 开发与维护
 
-参考手册在独立文档仓维护，本仓只保留真实入口和开发说明。历史说明已标记 ARCHIVE，保存在 `docs/archive/`，不作为当前合同。SDK 结构／有限数值／身份和能力校验仍保留；本体设备范围由服务器 EXTERNAL 执行，普通 q/tau/kp/kd 裁剪、dq 越界拒绝。
+参考手册在独立文档仓维护，本仓只保留真实入口和开发说明。历史说明已标记 ARCHIVE，保存在 `docs/archive/`，不作为当前合同。SDK 校验结构、有限数值、身份和能力。末端 BrainCo Revo2、Linker L6、AGX、OP3 的有限超界值原样交给配套服务端限幅。本体范围继续由服务器 EXTERNAL 执行，普通 q/tau/kp/kd 裁剪、dq 越界拒绝。
 
 本 RC 的 Trace 可在 `PullController`、`ExternalController` 或只读
 `PullStateSource` 构造时指定 `trace_output="trial.ftrace"`。本体与连接上的

@@ -12,6 +12,8 @@ try:
     from lowlevel.ee.AxisMotorState import AxisMotorState
     from lowlevel.ee.ControlMode import ControlMode
     from lowlevel.ee.DeviceModel import DeviceModel
+    from lowlevel.ee.EndEffectorCommandFlag import EndEffectorCommandFlag
+    from lowlevel.ee.EndpointCapability import EndpointCapability
     from lowlevel.ee.EndEffectorSide import EndEffectorSide
     from lowlevel.ee.Field import Field
     from lowlevel.ee.InhibitReason import InhibitReason
@@ -130,6 +132,7 @@ class EndEffectorInfo:
     ts_descriptor_acquired_us: int = 0
     ts_state_pub_us: int = 0
     time_valid_mask: int = 0
+    capability_flags: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +233,7 @@ class EndEffectorTarget:
     vel_limit: tuple[float, ...] | None = None
     tau: tuple[float, ...] | None = None
     current: tuple[float, ...] | None = None
+    command_flags: int = 0
 
 
 @dataclass(frozen=True, slots=True)

@@ -435,6 +435,11 @@ bool Protocol::AcceptEE(const EECommand& cmd, uint64_t now, uint64_t wall_us) {
   // arrive out of order. There is no endpoint session table or second owner.
   if (s.accepted_valid && cmd.key.sequence <= s.accepted.sequence) return false;
   const auto n = s.info.axes.size();
+  if (cmd.command_flags & ~kEEControlled6AxisCurrent) return reject(12);
+  const bool controlled = cmd.command_flags == kEEControlled6AxisCurrent;
+  if (controlled && (s.info.device_model != kEEModelBrainCoRevo2 ||
+                     !(s.info.capability_flags & kEEControlled6AxisCurrent) ||
+                     n != kEERevo2AxisCount)) return reject(5);
   if (cmd.modes.size() != n || cmd.fields.size() != n ||
       cmd.observations.size() != s.info.observation_sources.size()) return reject(2);
   for (size_t i = 0; i < cmd.observations.size(); ++i) {
@@ -452,6 +457,12 @@ bool Protocol::AcceptEE(const EECommand& cmd, uint64_t now, uint64_t wall_us) {
     const auto& a = s.info.axes[i];
     const auto mode = cmd.modes[i];
     const auto fields = cmd.fields[i];
+    if (controlled && (mode != kEEModeCurrent || fields != kEEFieldCurrent))
+      return reject(12);
+    if (controlled && i == kEERevo2AuxAxis) {
+      has_current_axis = requested = true;
+      continue;
+    }
     const bool valid_mode =
         mode == kEEModePosition || mode == kEEModePositionTorque ||
         mode == kEEModeCurrent;
@@ -479,7 +490,8 @@ bool Protocol::AcceptEE(const EECommand& cmd, uint64_t now, uint64_t wall_us) {
       const std::array<float, 5> minimum{a.pos_min,a.vel_min,0.f,a.tau_min,a.current_min};
       const std::array<float, 5> maximum{a.pos_max,a.vel_max,a.vel_limit_max,a.tau_max,a.current_max};
       if (!std::isfinite(minimum[col]) || !std::isfinite(maximum[col]) ||
-          v < minimum[col] || v > maximum[col]) return reject(4);
+          minimum[col] > maximum[col] ||
+          (!controlled && (v < minimum[col] || v > maximum[col]))) return reject(4);
     }
   }
   if (e.has_pending) ++s.overwritten;

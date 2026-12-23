@@ -50,6 +50,10 @@ class PublicEeBindingTest(unittest.TestCase):
             self.assertFalse(hasattr(EndEffectorState, name))
         from lowlevel.ee.AxisMotorState import AxisMotorState
         from lowlevel.ee.ControlMode import ControlMode
+        from lowlevel.ee.EndEffectorCommandFlag import EndEffectorCommandFlag
+        from lowlevel.ee.EndpointCapability import EndpointCapability
+        self.assertEqual((EndEffectorCommandFlag.CONTROLLED_6AXIS_CURRENT,
+                          EndpointCapability.CONTROLLED_6AXIS_CURRENT), (1, 1))
         self.assertEqual(ControlMode.CURRENT, 3)
         self.assertEqual(
             (AxisMotorState.IDLE, AxisMotorState.RUNNING, AxisMotorState.STALLED,

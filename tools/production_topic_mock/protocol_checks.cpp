@@ -374,7 +374,7 @@ int main() {
     Protocol grasp(kCurrentRuntimeId, kPositionTimeoutNs, kPrepareNs);
     EEInfo revo;
     revo.side = 1;
-    revo.device_model = 1;
+    revo.device_model = kEEModelBrainCoRevo2;
     revo.layout_id = 9;
     revo.touch_available = true;
     EEAxis flex_axis;
@@ -394,6 +394,14 @@ int main() {
     revo.axes = {flex_axis, thumb_aux};
     revo.observation_sources = {{2, 1}};
     grasp.ConfigureEE(revo, {0.1f, 0.2f});
+    auto controlled_revo = revo;
+    controlled_revo.side = 2;
+    controlled_revo.capability_flags = kEEControlled6AxisCurrent;
+    controlled_revo.observation_sources = {{2, 2}};
+    controlled_revo.axes.assign(kEERevo2AxisCount, flex_axis);
+    thumb_aux.valid_limits |= kEEFieldCurrent;
+    controlled_revo.axes[kEERevo2AuxAxis] = thumb_aux;
+    grasp.ConfigureEE(controlled_revo, std::vector<float>(kEERevo2AxisCount, 0.1f));
 
     Request req{4, 1, "grasp-req", "EXTERNAL", 7, 0, kCurrentRuntimeId};
     const auto prep = grasp.RequestControl(req, kBaseNs);
@@ -484,5 +492,25 @@ int main() {
     // Pure POSITION timeout fires at command_timeout_ns_ (100ms).
     const auto pos_timed_out = grasp.SnapshotEE(1, t_pos + kPositionTimeoutNs);
     assert(!pos_timed_out.applied_valid && pos_timed_out.timeouts == 2);
+
+    auto six_axis = cur;
+    six_axis.key.sequence = 4;
+    six_axis.command_flags = kEEControlled6AxisCurrent;
+    six_axis.modes.assign(kEERevo2AxisCount, kEEModeCurrent);
+    six_axis.fields.assign(kEERevo2AxisCount, kEEFieldCurrent);
+    for (auto& column : six_axis.columns) column.resize(kEERevo2AxisCount);
+    six_axis.columns[4][kEERevo2AuxAxis] = -2.5f;
+    const auto t_batch = t_pos + kPositionTimeoutNs + 10;
+    assert(!grasp.AcceptEE(six_axis, t_batch, kWallUs));  // Capability absent.
+    six_axis.side = 2;
+    six_axis.observations[0].side = 2;
+    auto unknown_flag = six_axis;
+    unknown_flag.command_flags <<= 1;
+    assert(!grasp.AcceptEE(unknown_flag, t_batch + 1, kWallUs));
+    assert(grasp.AcceptEE(six_axis, t_batch + 2, kWallUs));
+    assert(grasp.TickEE(t_batch + 3, kWallUs) == 1);
+    const auto batch = grasp.SnapshotEE(2, t_batch + 3);
+    assert(batch.applied.sequence == 4);
+    assert(batch.motor_state[kEERevo2AuxAxis] == kEEAxisMotorStateRunning);
   }
 }

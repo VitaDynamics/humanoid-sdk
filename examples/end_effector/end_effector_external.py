@@ -400,7 +400,7 @@ def _current_only_target(info, current):
             fields.append(Field.CURRENT)
             values.append(item)
     return codec.prepare_target(
-        info, EndEffectorTarget(tuple(modes), tuple(fields), current=tuple(values)))
+        info, EndEffectorTarget(tuple(modes), tuple(fields), current=tuple(values)), strict_limits=True)
 
 
 def _select_position_mode(support, *, needs_force):
@@ -438,7 +438,8 @@ def position_target(info, positions, *, unit=None, vel_limit=None, torque=None, 
     return codec.prepare_target(info, EndEffectorTarget(modes, fields, pos=tuple(positions),
         vel_limit=None if vel_limit is None else tuple(vel_limit),
         tau=None if torque is None else tuple(torque),
-        current=None if current is None else tuple(current)))
+        current=None if current is None else tuple(current)),
+        strict_limits=True)
 
 
 def print_feedback(client, emit=print):
@@ -613,7 +614,8 @@ def _iter_phases(options, guards, infos, prepared, returns, limits, positions):
         def targets_at(elapsed):
             alpha = 1.0 if seconds == 0 else min(1.0, elapsed/seconds)
             return {side: codec.prepare_target(infos[side], replace(prepared[side],
-                pos=tuple(a*(1-alpha)+b*alpha for a,b in zip(start[side], end[side])))) for side in end}
+                pos=tuple(a*(1-alpha)+b*alpha for a,b in zip(start[side], end[side]))),
+                strict_limits=True) for side in end}
 
         positions.update(end)
         return targets_at, seconds
@@ -631,7 +633,7 @@ def _iter_phases(options, guards, infos, prepared, returns, limits, positions):
         def sinusoid(elapsed):
             weight = (1+math.sin(2*math.pi*elapsed/options.period))/2
             pos = (options.sine_min*(1-weight)+options.sine_max*weight,)
-            return {side: codec.prepare_target(infos[side], replace(prepared[side],pos=pos)) for side in guards}
+            return {side: codec.prepare_target(infos[side], replace(prepared[side],pos=pos), strict_limits=True) for side in guards}
 
         yield 'sine', sinusoid, options.duration
         positions.update({side: sinusoid(options.duration)[side].pos for side in guards})
@@ -727,13 +729,13 @@ def _prepare_motion(controller, clients, targets, options, *, sleep, monotonic, 
         if touch == 'on' and not info.touch_available:
             raise ValueError('selected endpoint has no touch capability')
         infos[client.side] = info
-        prepared[client.side] = codec.prepare_target(info, targets[client.side])
+        prepared[client.side] = codec.prepare_target(info, targets[client.side], strict_limits=True)
         if info.device_model == DeviceModel.AGILINK_OP3 and any(
                 mask & Field.VEL_LIMIT and _float32(value) <= 0
                 for mask, value in zip(prepared[client.side].command_fields,
                                        prepared[client.side].vel_limit)):
             raise ValueError('OP3 selected velocity limit must stay positive after float32 encoding')
-        returns[client.side] = codec.prepare_target(info, replace(targets[client.side], pos=state.pos))
+        returns[client.side] = codec.prepare_target(info, replace(targets[client.side], pos=state.pos), strict_limits=True)
         if pattern == 'sine' and (info.device_model not in (DeviceModel.AGX, DeviceModel.AGILINK_OP3)
                                  or len(info.axis_names) != 1
                                  or info.position_domain != (PositionDomain.TOTAL_OPENING,)
@@ -752,7 +754,7 @@ def _prepare_motion(controller, clients, targets, options, *, sleep, monotonic, 
         highs = (sine_max,) if pattern == 'sine' else tuple(a+high_frac*(b-a) for a,b in zip(info.pos_min,info.pos_max))
         if pattern != 'target':
             for points in (lows, highs):
-                codec.prepare_target(info, replace(prepared[client.side], pos=points))
+                codec.prepare_target(info, replace(prepared[client.side], pos=points), strict_limits=True)
         # These are declared command slope limits, not a measured backend default
         # or evidence of physical arrival. Explicit zero intent remains zero.
         speed = tuple(v if v > 0 else maximum for v,maximum in
@@ -899,7 +901,7 @@ def _stream_motion(frame, clients, prepared_motion, options, touch_worker, *, sl
                         desired = _float32(target.pos[0])
                         value = _agx_source_step(cursor[side], desired, limits[side][2][0],
                                                  now - cursor_time[side], native_hz[side])
-                        target = codec.prepare_target(infos[side], replace(target, pos=(value,)))
+                        target = codec.prepare_target(infos[side], replace(target, pos=(value,)), strict_limits=True)
                     command = guard.publish(target, states[side])
                     display_target = getattr(emit, 'submitted', None)
                     if display_target is not None:

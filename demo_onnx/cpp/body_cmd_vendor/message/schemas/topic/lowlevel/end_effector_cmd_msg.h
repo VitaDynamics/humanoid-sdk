@@ -50,6 +50,7 @@ struct EndEffectorCmdMsg {
   std::optional<std::uint64_t> ts_client_created_us;
   std::optional<std::uint64_t> ts_client_send_us;
   std::optional<std::vector<::lowlevel::ee::AxisCommand>> axes;
+  std::optional<std::uint32_t> command_flags;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_LOWLEVEL_EE_ENDEFFECTORCMDMSG_DEFINED
 
@@ -189,6 +190,9 @@ inline flatbuffers::Offset<lowlevel::ee::EndEffectorCmd> BuildEndEffectorCmdType
   }
   if (axes_offset.o != 0) {
     root_builder.add_axes(axes_offset);
+  }
+  if (msg.command_flags.has_value()) {
+    root_builder.add_command_flags(msg.command_flags.value());
   }
   return root_builder.Finish();
 }

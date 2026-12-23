@@ -520,7 +520,7 @@ class EndEffectorClientTest(unittest.TestCase):
 
     def test_invalid_target_empty_info_read_only_closed_and_unconfigured_k_never_reserve(self):
         invalid_targets = {
-            'target': dataclasses.replace(target(), pos=(1.,)),
+            'missing-selected-position': dataclasses.replace(target(), pos=None),
             'empty-axes': dataclasses.replace(target(), mode=()),
             'empty-fields': dataclasses.replace(target(), command_fields=()),
             'bad-mode': dataclasses.replace(target(), mode=(65536,)),
@@ -1755,20 +1755,24 @@ class EndEffectorClientTest(unittest.TestCase):
         self.assertEqual(len(node.handles), before)
         self.assertEqual(node.close_count, 0)
 
-    def test_bad_scalar_targets_do_not_allocate_and_declared_bounds_are_inclusive(self):
+    def test_bad_scalars_do_not_allocate_and_finite_outliers_preserve_wire_values(self):
         harness, node = self.harness()
         client = self.client(harness, node)
-        for changes in ({'pos': (True,)}, {'pos': (-.001,)}, {'pos': (.063,)},
-                {'pos': (float('nan'),)}, {'vel_limit': (-.001,)}, {'vel_limit': (.126,)},
-                {'vel_limit': (True,)}, {'vel_limit': (float('inf'),)},
-                {'tau': (True,)}, {'tau': (float('nan'),)}, {'tau': (.501,)}):
+        for changes in ({'pos': (True,)}, {'pos': (float('nan'),)},
+                        {'vel_limit': (True,)}, {'vel_limit': (float('inf'),)},
+                        {'tau': (True,)}, {'tau': (-float('inf'),)},
+                        {'command_flags': (1 << 1)}):
             with self.subTest(changes=changes), self.assertRaises(InvalidCommandError):
                 client.publish(dataclasses.replace(target(torque=0.), **changes))
         self.assertEqual(node.commands, [])
-        for index, (position, torque) in enumerate(((0., -.5), (.0625, .5)), 1):
-            sent = client.publish(dataclasses.replace(target(torque=torque), pos=(position,), vel_limit=(.125,)))
+        self.assertEqual(harness.controller._next_external_sequence, 1)
+        values = ((0., .125, -.5), (.0625, .125, .5), (-.125, -.25, -.75), (.125, .25, .75))
+        for index, (position, velocity, torque) in enumerate(values, 1):
+            sent = client.publish(dataclasses.replace(target(torque=torque), pos=(position,),
+                                                       vel_limit=(velocity,)))
             self.assertEqual(sent.key, CommandKey(harness.generation, index))
-            self.assertEqual((node.commands[-1][1].Axes(0).Pos(), node.commands[-1][1].Axes(0).Tau()), (position, torque))
+            axis = node.commands[-1][1].Axes(0)
+            self.assertEqual((axis.Pos(), axis.VelLimit(), axis.Tau()), (position, velocity, torque))
 
     def test_callback_error_does_not_relabel_valid_feedback_and_close_attempts_every_handle(self):
         harness, node = self.harness()

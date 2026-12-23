@@ -32,6 +32,7 @@ EEInfo DecodeEEInfo(const std::vector<uint8_t>& bytes) {
   EEInfo out;
   out.side=wire->side(); out.device_model=wire->device_model(); out.layout_id=wire->layout_id();
   out.touch_available=wire->touch_available();
+  out.capability_flags=wire->capability_flags();
   const auto n=wire->axis_names()->size();
   auto required=[n](const auto* v) {if (!v || v->size()!=n) throw std::invalid_argument("EE capability shape");};
   required(wire->supported_modes()); required(wire->supported_command_fields());
@@ -82,6 +83,7 @@ EECommand DecodeEECommand(const std::vector<uint8_t>& bytes) {
   out.version=w->protocol_version(); out.layout_id=w->layout_id(); out.side=w->side();
   out.runtime=w->runtime_id();
   out.control_id=w->control_id();
+  out.command_flags=w->command_flags();
   out.key={w->key()->session_id(),w->key()->sequence()};
   for (const auto* axis:*w->axes()) {
     out.modes.push_back(axis->mode()); out.fields.push_back(axis->command_fields());
