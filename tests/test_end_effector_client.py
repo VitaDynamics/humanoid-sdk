@@ -6,6 +6,7 @@ They require the real matching generated schema package at validation time.
 import dataclasses
 import importlib.util
 from pathlib import Path
+import tempfile
 import threading
 from contextlib import contextmanager
 from functools import partial
@@ -403,8 +404,8 @@ class EndEffectorClientTest(unittest.TestCase):
         self.assertEqual(harness.controller._next_external_sequence, 1)
         self.assertEqual(node.handles[-1].close_count, 1)
 
-    def harness(self, *, running=True, runtime_id=100):
-        harness = ControllerHarness(runtime_id=runtime_id)
+    def harness(self, *, running=True, runtime_id=100, trace_output=None):
+        harness = ControllerHarness(runtime_id=runtime_id, trace_output=trace_output)
         self.addCleanup(harness.controller.close)
         node = Node()
         harness.transport.node = node
@@ -438,6 +439,44 @@ class EndEffectorClientTest(unittest.TestCase):
         node = Node(); harness.transport.node = node
         harness.accept_enter(); harness.controller.enter_external(.1)
         return harness, node
+
+    def test_real_publish_writes_controlled_six_axis_current_with_trace(self):
+        from locomotion_aorta.end_effector_types import (
+            ControlMode, DeviceModel, EndEffectorCommandFlag, EndEffectorTarget, EndpointCapability,
+        )
+        from locomotion_aorta.trace.reader import Reader
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'controlled-current.ftrace'
+            harness, node = self.harness(trace_output=path)
+            client = self.client(harness, node, feedback=False,
+                                 observation_sources=((SampleStream.EE_STATE, 1),))
+            info = info_object(n=6)
+            info.deviceModel = DeviceModel.BRAINCO_REVO2
+            info.capabilityFlags = EndpointCapability.CONTROLLED_6AXIS_CURRENT
+            for axis in (0, 2, 3, 4, 5):
+                info.supportedModes[axis] |= 1 << ControlMode.CURRENT
+            info.supportedCommandFields[1] &= ~Field.CURRENT
+            confirm_info(client, node, info)
+            node.emit('left', 'state', state_object(n=6))
+            client.wait_output_ready(.5)
+            currents = (0., -.5, .125, 0., .25, 0.)
+            flag = EndEffectorCommandFlag.CONTROLLED_6AXIS_CURRENT
+            command = EndEffectorTarget((ControlMode.CURRENT,) * 6, (Field.CURRENT,) * 6,
+                                        current=currents, command_flags=flag)
+            sent = client.publish(command, input_observations=(client.state.sample_ref,))
+            self.assertEqual(len(node.commands), 1)
+            _, wire = node.commands[0]
+            self.assertEqual(wire.CommandFlags(), flag)
+            self.assertEqual(tuple(wire.Axes(i).Current() for i in range(6)), currents)
+            self.assertEqual(wire.Key().Sequence(), sent.key.sequence)
+            client.close()
+            harness.controller.close()
+            reader = Reader(path)
+            rows = list(reader)
+            self.assertTrue(reader.integrity.complete, reader.integrity.issues)
+            encode_stage = reader.integrity.run_header['stages'].index('endpoint_encode') + 1
+            self.assertTrue(any(row['stage'] == encode_stage for row in rows))
 
     def test_real_publish_shares_body_left_right_allocator_and_full_control_ref(self):
         harness, node = self.harness()

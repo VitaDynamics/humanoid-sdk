@@ -245,7 +245,9 @@ class EndEffectorCodecTest(unittest.TestCase):
 
     def test_all_axis_vector_lengths_and_capability_sets_are_checked(self):
         info = decode('info', info_object())
-        for changed in ({'position_domain': ()}, {'supported_modes': (1,)},
+        codec.validate_info(dataclasses.replace(info, capability_flags=1 << 31))
+        for changed in ({'capability_flags': -1}, {'capability_flags': 1 << 32},
+                        {'position_domain': ()}, {'supported_modes': (1,)},
                         {'is_mock': ()}, {'is_mock': (1,)}, {'pos_max': ()},
                         {'supported_state_fields': (Field.MODE,)},
                         {'supported_command_fields': (Field.TEMPERATURE,)}):

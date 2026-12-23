@@ -105,6 +105,44 @@ class Publisher:
 
 @unittest.skipIf(native is None, 'installed native codec required; pkg must run this suite without skips')
 class NativeBodyCmdTest(unittest.TestCase):
+    def test_native_ee_publisher_matches_python_command_flag_bytes(self):
+        from aorta.header import build_aorta_header
+        from locomotion_aorta import _end_effector_codec as codec
+        from locomotion_aorta._native_body_codec import NativeEEPublisher
+        from locomotion_aorta.end_effector_types import (
+            CommandKey, EndEffectorCommandFlag, EndEffectorSubmission, SampleRef,
+        )
+        from test_end_effector_codec import decode, info_object, target
+
+        info = decode('info', info_object(n=6))
+        bindings = codec.load_bindings()
+        prepared = codec.prepare_target(info, target(n=6))
+        sources = ((1, 0), (2, 1), (2, 2), (3, 1), (3, 2))
+        for selected in ((), sources):
+            pub = Publisher()
+            pub.close = mock.Mock()
+            sender = NativeEEPublisher(pub, bindings.metas['cmd'], info, selected)
+            self.addCleanup(sender.close)
+            observations = tuple(SampleRef(100, stream, side, 7, 123, 7)
+                                 for stream, side in selected)
+            flag = EndEffectorCommandFlag.CONTROLLED_6AXIS_CURRENT
+            for sequence, (stamp, flags) in enumerate(((0, flag), (0, 0), (123, flag), (123, 0))):
+                with self.subTest(sources=len(selected), stamp=stamp, flags=flags):
+                    pub.stamp = stamp
+                    cmd = EndEffectorSubmission(100, 7, 1, 13, CommandKey(8, 9),
+                        dataclasses.replace(prepared, command_flags=flags), observations)
+                    builder = flatbuffers.Builder(256)
+                    header = build_aorta_header(builder, publish_stamp_ns=stamp,
+                                                publisher_node='test-node', sequence=sequence)
+                    builder.Finish(codec.fill_command(bindings, cmd, builder, header))
+                    payload = sender.encode(cmd)
+                    self.assertEqual(bindings.EndEffectorCmd.EndEffectorCmd.GetRootAs(payload).CommandFlags(), flags)
+                    self.assertEqual(payload, bytes(builder.Output()))
+            for invalid in (True, -1, 2, 1 << 32, 1 << 100):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "command_flags"):
+                    bad = dataclasses.replace(prepared, command_flags=invalid)
+                    sender.encode(dataclasses.replace(cmd, target=bad))
+
     def test_motor_theta_v4_preserves_all_fields_in_native_and_python_encoders(self):
         from locomotion_aorta import BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION
         from lowlevel.BodyCmd import BodyCmd as WireBodyCmd

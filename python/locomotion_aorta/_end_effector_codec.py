@@ -224,6 +224,7 @@ def validate_info(info):
     if not n or any(not isinstance(v, str) or not v.strip() for v in info.axis_names) or len(set(info.axis_names)) != n:
         raise ValueError('axis_names must be nonempty and unique')
     _uint_fields(info, (('device_model', 16), ('identity_valid_mask', 8),
+                        ('capability_flags', 32),
                         ('time_valid_mask', 8),
                         ('ts_descriptor_acquired_us', 64), ('ts_state_pub_us', 64)))
     for name, bits in (('position_domain', 8), ('torque_domain', 8), ('supported_modes', 32),
