@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Velocity mode over SDK 1.0.3rc1 with per-cycle latency records."""
+"""Velocity mode with per-cycle latency records."""
 
 import argparse
 from dataclasses import dataclass
@@ -13,7 +13,8 @@ import time
 import uuid
 
 from locomotion_aorta import (
-    PullController, PullStateSource, PullTransport, BodyCmd, JointCmd, JoyReader, ExternalPhase,
+    BodyCmd, BodyImuLocation, BodySampleStatus, ExternalPhase, JointCmd, JoyReader,
+    PullController, PullStateSource, PullTransport,
 )
 import locomotion_aorta
 
@@ -54,9 +55,12 @@ class StateFrame:
 
 def read_frame(transport, timeout):
     state = transport.wait_state(timeout)
-    hip = next(i for i, location in enumerate(state.imu_location) if location == 0)
-    if not state.imu_state_present[hip]:
-        raise ValueError('HIP IMU state is absent')
+    hips = [i for i, location in enumerate(state.imu_location) if location == BodyImuLocation.HIP]
+    if len(hips) != 1:
+        raise ValueError('BodyState lacks one unambiguous HIP IMU sample')
+    hip = hips[0]
+    if state.imu_status[hip] != BodySampleStatus.OK:
+        raise ValueError('HIP attitude/gyro feedback is invalid')
     values = state.imu_values[hip]
     return StateFrame(state, state.q, state.dq, values[4:7], values[:4],
         state.ts_state_pub_us * 1000 if state.ts_state_pub_us else NOT_MEASURED,

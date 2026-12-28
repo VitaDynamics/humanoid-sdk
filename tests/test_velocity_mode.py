@@ -71,6 +71,50 @@ def policy_fixture():
     return policy
 
 
+class ReadFrameTest(unittest.TestCase):
+    def setUp(self):
+        from locomotion_aorta import decode_body_state_arrays
+        from test_body_codec import make_state
+
+        payload, _ = make_state()
+        self.state = decode_body_state_arrays(payload)
+        self.transport = Mock()
+        self.transport.wait_state.return_value = self.state
+
+    def test_reads_healthy_v4_hip_imu(self):
+        frame = example.read_frame(self.transport, 0.5)
+
+        self.transport.wait_state.assert_called_once_with(0.5)
+        self.assertIs(frame.state, self.state)
+        np.testing.assert_array_equal(frame.q, self.state.virtual_q)
+        np.testing.assert_array_equal(frame.dq, self.state.virtual_dq)
+        np.testing.assert_array_equal(frame.quat, [1., 0., 0., 0.])
+        np.testing.assert_allclose(frame.gyro, [.1, .2, .3])
+
+    def test_rejects_non_ok_hip_with_other_imus_ok(self):
+        from dataclasses import replace
+        from locomotion_aorta import BodyImuLocation, BodySampleStatus
+
+        status = self.state.imu_status.copy()
+        status[self.state.imu_location == BodyImuLocation.HIP] = BodySampleStatus.UNCONFIGURED
+        self.transport.wait_state.return_value = replace(self.state, imu_status=status)
+
+        with self.assertRaisesRegex(ValueError, 'HIP attitude/gyro feedback is invalid'):
+            example.read_frame(self.transport, 0.5)
+
+    def test_rejects_missing_or_ambiguous_hip(self):
+        from dataclasses import replace
+        from locomotion_aorta import BodyImuLocation
+
+        for location in (BodyImuLocation.HEAD, BodyImuLocation.HIP):
+            with self.subTest(location=location):
+                locations = np.full_like(self.state.imu_location, location)
+                self.transport.wait_state.return_value = replace(self.state, imu_location=locations)
+
+                with self.assertRaisesRegex(ValueError, 'one unambiguous HIP IMU sample'):
+                    example.read_frame(self.transport, 0.5)
+
+
 class PolicyTest(unittest.TestCase):
     def setUp(self):
         self.policy = policy_fixture()
