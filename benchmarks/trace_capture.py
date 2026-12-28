@@ -14,7 +14,7 @@ import platform
 import time
 
 import numpy as np
-from locomotion_aorta import BodyCmd, BodyJointCmd, BodyState
+from locomotion_aorta import BodyCmd, JointCmd, BodyState
 from locomotion_aorta.body_types import BodyJointState
 from locomotion_aorta.state_arrays import BodyStateArrays
 from locomotion_aorta.trace import Trace, _sdk, _trace_native
@@ -49,7 +49,7 @@ def inputs():
     for f in fields(BodyStateArrays):
         if f.name not in arrays:
             arrays[f.name] = getattr(body, f.name, 0)
-    command = BodyCmd(tuple(BodyJointCmd(.1, 0., 0., 20., 1.) for _ in range(31)),
+    command = BodyCmd(tuple(JointCmd(.1, 0., 0., 20., 1.) for _ in range(31)),
                       runtime_id=11, control_id=13, session_id=2, sequence=3)
     return command, body, BodyStateArrays(**arrays)
 

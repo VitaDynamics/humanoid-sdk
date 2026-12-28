@@ -1,34 +1,40 @@
-"""Bulk 31-slot vector paths for the pinned public schema, guarded by generated goldens."""
-import struct
+"""Body v4/v6 vector codec and RobotInfo v3 DTO conversion."""
 import math
-from dataclasses import fields
+import struct
+from dataclasses import fields, replace
 from typing import Any
+
 from .body_types import (
-    BODY_SLOTS, BODY_STATE_PROTOCOL_VERSION, BodyJointState, BodyImuState, BodyImuSample,
-    BodyState, BodyJointCmd, BodyJointCapability, BodyMotorIdentity, BodyInfo,
-    EndEffectorCapability, RobotInfo, GetRobotInfoResponse, ServiceStatus,
+    BODY_CMD_PROTOCOL_VERSION, BODY_STATE_PROTOCOL_VERSION, ROBOT_INFO_PROTOCOL_VERSION,
+    MAX_BODY_IMUS, MAX_BODY_JOINTS, BodyImuState, BodyInfo, BodyState,
+    EndEffectorCapability, GetRobotInfoResponse, JointCmd, JointLimitsSpec,
+    MotorJointInfo, MotorJointState, ParallelMechanismInfo, RobotInfo, ServiceStatus,
+    VirtualJointInfo, VirtualJointState,
 )
 
-# BodyCmd3 and BodyState3 retain the same 31-slot joint struct strides.
-_COMMAND = struct.Struct("<" + "fffff" * BODY_SLOTS)
-_JOINT_STATE = struct.Struct("<QQQfffI")
-_MOTOR = struct.Struct("<fffff")
-_STATE_JOINTS_SLOT = 22  # BodyState.joints, id9
-_COMMAND_JOINTS_SLOT = 20  # BodyCmd.joints, id8 after unpublished ID compaction
+_JOINT_CMD = struct.Struct("<fffff")
+_MOTOR_STATE = struct.Struct("<iiifffIhhHBx")
+_VIRTUAL_STATE = struct.Struct("<fff")
+_IMU_STATE = struct.Struct("<QQQQ17fBBBx")
+_STATE_IMUS_SLOT = 16
+_STATE_MOTOR_JOINTS_SLOT = 18
+_STATE_VIRTUAL_JOINTS_SLOT = 32
+_COMMAND_JOINTS_SLOT = 20
 
 
-def create_body_cmd(builder: Any, joints: tuple[BodyJointCmd, ...]) -> int:
-    if len(joints) != BODY_SLOTS:
-        raise ValueError("BodyCmd requires exactly 31 joint slots")
-    payload = _COMMAND.pack(*(v for joint in joints for v in (joint.q, joint.dq, joint.tau, joint.kp, joint.kd)))
-    builder.StartVector(_MOTOR.size, len(joints), 4)
+def create_body_cmd(builder: Any, joints: tuple[JointCmd, ...]) -> int:
+    if not 1 <= len(joints) <= MAX_BODY_JOINTS:
+        raise ValueError("BodyCmd joint count outside supported range")
+    builder.StartVector(_JOINT_CMD.size, len(joints), 4)
     end = builder.Head()
-    builder.head = end - len(payload)
-    builder.Bytes[builder.Head():end] = payload
+    builder.head = end - len(joints) * _JOINT_CMD.size
+    for i, joint in enumerate(joints):
+        _JOINT_CMD.pack_into(builder.Bytes, builder.Head() + i * _JOINT_CMD.size,
+                             joint.q, joint.dq, joint.tau, joint.kp, joint.kd)
     return builder.EndVector()
 
 
-def _vector_field_data(view: Any, slot: int, stride: int, alignment: int) -> memoryview | None:
+def _vector_field_data(view: Any, slot: int, stride: int, alignment: int, max_count: int) -> memoryview | None:
     data = memoryview(view._tab.Bytes).cast("B")
     pos, size = view._tab.Pos, len(data)
     def bounds(start: int, length: int) -> None:
@@ -54,8 +60,8 @@ def _vector_field_data(view: Any, slot: int, stride: int, alignment: int) -> mem
     vector = field + relative
     bounds(vector, 4)
     count = struct.unpack_from('<I', data, vector)[0]
-    if count != BODY_SLOTS:
-        raise ValueError("body vector requires exactly 31 joint slots")
+    if count > max_count:
+        raise ValueError("body vector count outside supported range")
     payload = vector + 4
     if payload % alignment:
         raise ValueError("body vector payload misaligned")
@@ -63,22 +69,17 @@ def _vector_field_data(view: Any, slot: int, stride: int, alignment: int) -> mem
     return data[payload:payload + count * stride]
 
 
-def _require_body_joints(view: Any) -> memoryview:
-    data = _vector_field_data(view, _STATE_JOINTS_SLOT, _JOINT_STATE.size, 8)
-    if data is None:
-        raise ValueError('body vector requires exactly 31 joint slots')
-    return data
+def _unpack_joints(view, slot, layout, dto_type):
+    data = _vector_field_data(view, slot, layout.size, 4, MAX_BODY_JOINTS)
+    return () if data is None else tuple(dto_type(*values) for values in layout.iter_unpack(data))
 
 
-def unpack_body_joints(view: Any) -> tuple[BodyJointState, ...]:
-    return tuple(BodyJointState(*v) for v in _JOINT_STATE.iter_unpack(_require_body_joints(view)))
-
-
-def unpack_body_cmd(view: Any, *, slot: int = _COMMAND_JOINTS_SLOT) -> tuple[BodyJointCmd, ...]:
+def unpack_body_cmd(view: Any, *, slot: int = _COMMAND_JOINTS_SLOT) -> tuple[JointCmd, ...]:
     if view is None:
         return ()
-    data = _vector_field_data(view, slot, _MOTOR.size, 4)
-    return () if data is None else tuple(BodyJointCmd(*v) for v in _MOTOR.iter_unpack(data))
+    if view.ProtocolVersion() != BODY_CMD_PROTOCOL_VERSION:
+        raise ValueError("incompatible BodyCmd protocol_version; expected BodyCmd 6")
+    return _unpack_joints(view, slot, _JOINT_CMD, JointCmd)
 
 
 def _getter(name: str) -> str:
@@ -94,25 +95,33 @@ def _text(value: bytes | str | None) -> str:
     return value.decode('utf-8') if isinstance(value, bytes) else value or ''
 
 
+def _unpack_imus(view) -> tuple[BodyImuState, ...]:
+    data = _vector_field_data(view, _STATE_IMUS_SLOT, _IMU_STATE.size, 8, MAX_BODY_IMUS)
+    if data is None:
+        return ()
+    return tuple(BodyImuState(*v[:4], v[4:8], v[8:11], v[11:14], v[14:17], v[17:20],
+                             *v[20:]) for v in _IMU_STATE.iter_unpack(data))
+
+
+def _body_joint_vectors(view):
+    motor = _vector_field_data(view, _STATE_MOTOR_JOINTS_SLOT, _MOTOR_STATE.size, 4, MAX_BODY_JOINTS)
+    virtual = _vector_field_data(view, _STATE_VIRTUAL_JOINTS_SLOT, _VIRTUAL_STATE.size, 4, MAX_BODY_JOINTS)
+    if not motor or not virtual:
+        raise ValueError("BodyState requires motor and virtual joint vectors")
+    return motor, virtual
+
+
 def _decode_body_state_python(view: Any) -> BodyState:
-    """Private reference for the native decoder's golden tests, not a fallback."""
-    # Check the existing BODY revision before interpreting a fixed-stride struct.
+    """Reference decoder for native parity tests."""
     if view.ProtocolVersion() != BODY_STATE_PROTOCOL_VERSION:
-        raise ValueError("incompatible BodyState protocol_version; expected BodyState 3")
-    imus = []
-    for i in range(view.ImuStatesLength()):
-        sample = view.ImuStates(i)
-        state = sample.State()
-        imu = None if state is None else BodyImuState(**{
-            name: tuple(getattr(state, _getter(name))(j)
-                        for j in range(getattr(state, _getter(name) + 'Length')()))
-            for name in ('quaternion', 'gyroscope', 'accelerometer', 'rpy')})
-        imus.append(_dto(sample, BodyImuSample, state=imu))
-    runtime = view.RuntimeId()
-    if runtime == 0:
+        raise ValueError("incompatible BodyState protocol_version; expected BodyState 4")
+    if not view.RuntimeId():
         raise ValueError("BodyState requires nonzero runtime_id")
-    return _dto(view, BodyState, joints=unpack_body_joints(view),
-                imu_states=tuple(imus), runtime_id=runtime)
+    motor, virtual = _body_joint_vectors(view)
+    return _dto(view, BodyState,
+                motor_joints=tuple(MotorJointState(*v) for v in _MOTOR_STATE.iter_unpack(motor)),
+                virtual_joints=tuple(VirtualJointState(*v) for v in _VIRTUAL_STATE.iter_unpack(virtual)),
+                imu_states=_unpack_imus(view))
 
 
 def decode_body_state(view: Any) -> BodyState:
@@ -120,44 +129,61 @@ def decode_body_state(view: Any) -> BodyState:
     return decode_body_state_native(view)
 
 
+def _same_limits(left: JointLimitsSpec | None, right: JointLimitsSpec | None) -> bool:
+    if left is None or right is None:
+        return left is right
+    for field in fields(JointLimitsSpec):
+        x, y = getattr(left, field.name), getattr(right, field.name)
+        if x != y and not (math.isnan(x) and math.isnan(y)):
+            return False
+    return True
+
+
 def _same_body_description(left: BodyInfo, right: BodyInfo) -> bool:
-    # Cold discovery only: invalid ranges may carry NaN, not a new description.
-    if (left.roster_version, left.slot_count, left.joint_names, left.motor_identities,
-            left.layout_fingerprint) != (
-            right.roster_version, right.slot_count, right.joint_names, right.motor_identities,
-            right.layout_fingerprint):
+    # Invalid ranges may carry NaN without changing the frozen description.
+    if replace(left, motor_joints=(), virtual_joints=()) != replace(
+            right, motor_joints=(), virtual_joints=()):
         return False
-    if len(left.joints) != len(right.joints):
-        return False
-    for a, b in zip(left.joints, right.joints):
-        for field in fields(BodyJointCapability):
-            x, y = getattr(a, field.name), getattr(b, field.name)
-            if x != y and not (isinstance(x, float) and isinstance(y, float)
-                               and math.isnan(x) and math.isnan(y)):
+    for previous, current in ((left.motor_joints, right.motor_joints),
+                              (left.virtual_joints, right.virtual_joints)):
+        if len(previous) != len(current):
+            return False
+        for a, b in zip(previous, current):
+            if (replace(a, limits=None) != replace(b, limits=None)
+                    or not _same_limits(a.limits, b.limits)):
                 return False
     return True
 
 
+def _decode_joint_info(view, dto_type, **extra):
+    limits = view.Limits()
+    return _dto(view, dto_type, name=_text(view.Name()),
+                limits=None if limits is None else _dto(limits, JointLimitsSpec), **extra)
+
+
+def _decode_body_info(body) -> BodyInfo:
+    if (body.MotorJointsLength() > MAX_BODY_JOINTS
+            or body.VirtualJointsLength() > MAX_BODY_JOINTS):
+        raise ValueError('BodyInfo joint count outside supported range')
+    motors = tuple(_decode_joint_info(joint, MotorJointInfo, bus=_text(joint.Bus()))
+                   for joint in (body.MotorJoints(i) for i in range(body.MotorJointsLength())))
+    virtual = tuple(_decode_joint_info(body.VirtualJoints(i), VirtualJointInfo)
+                    for i in range(body.VirtualJointsLength()))
+    mechanisms = tuple(ParallelMechanismInfo(
+        _text(mechanism.Name()),
+        tuple(mechanism.MotorIndices(i) for i in range(mechanism.MotorIndicesLength())),
+        tuple(mechanism.VirtualIndices(i) for i in range(mechanism.VirtualIndicesLength())),
+    ) for mechanism in (body.ParallelMechanisms(i) for i in range(body.ParallelMechanismsLength())))
+    return _dto(body, BodyInfo, motor_joints=motors, virtual_joints=virtual,
+                parallel_mechanisms=mechanisms,
+                policies=tuple(_text(body.Policies(i)) for i in range(body.PoliciesLength())))
+
+
 def decode_robot_info(view: Any) -> RobotInfo:
-    # RobotInfo description revision 2; older layouts are not a supported
-    # decode surface.
-    if view.ProtocolVersion() != 2:
-        raise ValueError('incompatible RobotInfo protocol_version; expected RobotInfo 2')
+    if view.ProtocolVersion() != ROBOT_INFO_PROTOCOL_VERSION:
+        raise ValueError('incompatible RobotInfo protocol_version; expected RobotInfo 3')
     body = view.Body()
-    if body is not None:
-        if body.SlotCount() != BODY_SLOTS:
-            raise ValueError('BodyInfo requires exactly 31 slots')
-        if (body.JointsLength() != BODY_SLOTS or
-                body.JointNamesLength() != BODY_SLOTS or
-                body.MotorIdentitiesLength() != BODY_SLOTS):
-            raise ValueError('BodyInfo vectors require exactly 31 entries')
-    body_info = None if body is None else _dto(
-        body, BodyInfo,
-        joint_names=tuple(_text(body.JointNames(i)) for i in range(body.JointNamesLength())),
-        joints=tuple(_dto(body.Joints(i), BodyJointCapability) for i in range(body.JointsLength())),
-        motor_identities=tuple(_dto(body.MotorIdentities(i), BodyMotorIdentity,
-                                   bus=_text(body.MotorIdentities(i).Bus()))
-                               for i in range(body.MotorIdentitiesLength())))
+    body_info = None if body is None else _decode_body_info(body)
     if view.EndEffectorsLength() != 2:
         raise ValueError('RobotInfo requires LEFT and RIGHT endpoint slots')
     from ._end_effector_codec import decode_info, validate_info

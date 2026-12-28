@@ -10,7 +10,7 @@
 #include <stdexcept>
 
 namespace locomotion_trace {
-constexpr size_t kValues = 256, kTimes = 128, kIntegers = 32, kValidity = 256;
+constexpr size_t kValues = 512, kTimes = 256, kIntegers = 32, kValidity = kValues + kTimes;
 struct Record {
   uint64_t sequence{}, timestamp_us{}, duration_us{}, epoch{1};
   std::array<uint64_t, 12> ids{};

@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from .controller import (ExternalController, ExternalControlTimeoutError,
                          ControllerClosedError, _close_handles, _deadline, _RuntimeBinding, _nonempty_text,
-                         _uint64_nonzero, _valid_generation)
+                         _uint64_nonzero, _valid_generation, _body_state_matches_roster)
 from .controller import _retire_ee_handles, _close_ee_handles, _detach_ee_handles, _NO_TRACE_SPAN
 from .body_types import BODY_STATE_PROTOCOL_VERSION
 from .types import ControlStatus, PROTOCOL_VERSION
@@ -496,6 +496,8 @@ class PullController(ExternalController):
             self.transport._ensure_open()
             if not _matches_pull_candidate(candidate, self._runtime_binding.runtime_id):
                 return False
+            if not isinstance(candidate, ControlStatus) and not _body_state_matches_roster(candidate, self._body_info):
+                return False
             commit()
             return True
 
@@ -516,6 +518,8 @@ class PullController(ExternalController):
             self.transport._ensure_open()
             if not _valid_generation(state.runtime_id) or state.runtime_id != self._runtime_binding.runtime_id:
                 raise ValueError('BodyState does not belong to the discovered runtime')
+            if not _body_state_matches_roster(state, self._body_info):
+                raise ValueError('BodyState joint counts differ from BodyInfo')
             return state
 
     def wait_body_state(self, timeout=5.0):

@@ -102,7 +102,7 @@ void Receive(const aorta_bytes_view_t *view, const aorta_schema_hash_view_t *,
     const auto *motors = cmd->joints();
     if (!motors || motors->size() != 31)
       throw std::runtime_error("expected31 slots");
-    std::array<lowlevel::BodyJointCmd, 31> copied;
+    std::array<lowlevel::JointCmd, 31> copied;
     for (size_t j = 0; j < copied.size(); ++j) copied[j] = *motors->Get(j);
     Reply row{cmd->session_id(),
               cmd->sequence(),
@@ -114,10 +114,10 @@ void Receive(const aorta_bytes_view_t *view, const aorta_schema_hash_view_t *,
               true};
     row.valid = row.session > 0 && row.sequence > 0 &&
                 row.sequence <= 65000 &&
-                cmd->protocol_version() == 3 &&
+                cmd->protocol_version() == production_mock::kBodyCmdVersion &&
                 cmd->runtime_id() == capture.runtime &&
                 cmd->input_state_id() > 0 && cmd->input_state_id() <= 65000 &&
-                cmd->input_state_ts_real_us() > 0 &&
+                cmd->input_state_ts_us() > 0 &&
                 cmd->action() == lowlevel::BodyCmdAction_EXTERNAL;
     for (size_t j = 0; j < copied.size(); ++j) {
       if (j == 14) continue;  // declared uninstalled: no physical validation
@@ -134,7 +134,10 @@ void Receive(const aorta_bytes_view_t *view, const aorta_schema_hash_view_t *,
     command.control_id = cmd->control_id();
     command.session = row.session; command.sequence = row.sequence;
     command.input_state_id = row.input_state_id;
-    command.input_state_real_us = cmd->input_state_ts_real_us();
+    command.input_state_ts_us = cmd->input_state_ts_us();
+    command.version = cmd->protocol_version();
+    command.layout_fingerprint = cmd->layout_fingerprint();
+    command.joint_space = cmd->joint_space();
     for (size_t j = 0; j < copied.size(); ++j) {
       command.q[j] = copied[j].q(); command.dq[j] = copied[j].dq();
       command.tau[j] = copied[j].tau(); command.kp[j] = copied[j].kp(); command.kd[j] = copied[j].kd();

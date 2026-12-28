@@ -1,4 +1,5 @@
-from body_fixtures import sample_motor, robot_info_reply
+from body_fixtures import joint_with_limits, named_roster
+from body_fixtures import sample_motor, robot_info_reply, sample_state
 import itertools
 import math
 import struct
@@ -34,11 +35,11 @@ from locomotion_aorta import (
     BodyState,
     InvalidCommandError,
     BodyCmd,
-    BodyJointCmd,
+    JointCmd,
     NotRunningError,
     PullController,
 )
-from locomotion_aorta.body_types import LEGACY_BODY_ROSTER_VERSION
+from locomotion_aorta import JointLimitsSpec, JointSpace
 from locomotion_aorta.types import CONTROL_ERROR_LAYOUT_MISMATCH
 from locomotion_aorta._policy_state import ASAMPLE_BODY_JOINT_NAMES
 
@@ -52,13 +53,11 @@ class ControllerHarness:
             # Synthetic all-targets-proven fixture for generic BodyCmd positive tests.
             reply = robot_info_reply()
             body = reply.info.body
+            limits = JointLimitsSpec(31, 31, -100., 100., -100., 100., -100., 100.,
+                                     -100., 100., -100., 100.)
             body = replace(body,
-                joints=tuple(replace(j, is_mock=False, supported_fields=31, valid_limits=31,
-                                     q_min=-100., q_max=100., dq_min=-100., dq_max=100.,
-                                     tau_min=-100., tau_max=100., kp_min=-100., kp_max=100.,
-                                     kd_min=-100., kd_max=100.)
-                             for j in body.joints),
-                motor_identities=tuple(replace(m, present=True) for m in body.motor_identities))
+                virtual_joints=tuple(replace(j, is_mock=False, limits=limits) for j in body.virtual_joints),
+                motor_joints=tuple(replace(j, is_mock=False, limits=limits) for j in body.motor_joints))
             reply = replace(reply, runtime_id=runtime_id, info=replace(reply.info, body=body))
         else:
             reply = info_reply
@@ -85,6 +84,7 @@ class ControllerHarness:
                 client_id=9,
                 runtime_id=self.runtime_id,
                 reason=reason,
+                joint_space=request.joint_space,
             ),
         )
 
@@ -104,6 +104,7 @@ class ControllerHarness:
             control_id=self.control_id,
             runtime_id=self.runtime_id,
             generation=self.generation if generation is None else generation,
+            active_joint_space=self.controller._active_joint_space,
         )
         self.transport.emit(CONTROL_STATUS_TOPIC, status)
         return status
@@ -124,22 +125,28 @@ class ControllerHarness:
 
 def make_command(sequence_hint: int, *, q: float = 0.0) -> BodyCmd:
     return BodyCmd(
-        sequence=sequence_hint, joints=tuple(BodyJointCmd(q=q) for _ in range(31)),
+        sequence=sequence_hint, joints=tuple(JointCmd(q=q) for _ in range(31)),
     )
 
 
 class ExternalControllerTest(unittest.TestCase):
-    def test_motor_theta_version_is_explicit_and_keeps_control_and_input_identity(self):
-        h = ControllerHarness()
+    def test_motor_space_negotiates_thirty_joints_and_keeps_control_and_input_identity(self):
+        h = ControllerHarness(info_reply=robot_info_reply(compact=True))
         self.addCleanup(h.controller.close)
         h.accept_enter()
-        h.controller.enter_external(.1)
-        command = replace(make_command(99), protocol_version=4,
-                          input_state_id=100, input_state_ts_real_us=123456)
-        sent = h.controller.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
+        h.controller.enter_external(.1, joint_space=JointSpace.MOTOR)
+        command = BodyCmd((JointCmd(),) * 30, joint_space=JointSpace.MOTOR,
+                          input_state_id=100, input_state_ts_us=123456)
+        targets = h.controller.body_info.motor_joint_names
+        sent = h.controller.publish(command, target_names=targets, required_fields=0x1f)
         self.assertEqual((sent.protocol_version, sent.runtime_id, sent.control_id,
-                          sent.session_id, sent.sequence), (4, 11, 13, 42, 1))
-        self.assertEqual((sent.input_state_id, sent.input_state_ts_real_us), (100, 123456))
+                          sent.session_id, sent.sequence), (6, 11, 13, 42, 1))
+        self.assertEqual((sent.joint_space, sent.layout_fingerprint), (JointSpace.MOTOR, 1))
+        for invalid in (replace(command, joints=(JointCmd(),) * 31),
+                        replace(command, joint_space=JointSpace.VIRTUAL)):
+            with self.assertRaises(InvalidCommandError):
+                h.controller.publish(invalid, target_names=targets, required_fields=0x1f)
+        self.assertEqual((sent.input_state_id, sent.input_state_ts_us), (100, 123456))
         self.assertEqual(sent.joints, command.joints)
         self.assertEqual(h.transport.published[-1], (BODY_CMD_TOPIC, sent))
 
@@ -189,12 +196,12 @@ class ExternalControllerTest(unittest.TestCase):
         selected = sample(100, 1000000)
         h.controller._on_body_state(selected)
         command = replace(make_command(0), input_state_id=selected.state_id,
-                          input_state_ts_real_us=selected.ts_state_real_us,
+                          input_state_ts_us=selected.ts_state_real_us,
                           runtime_id=selected.runtime_id)
         h.controller._on_body_state(sample(102, 1002000))
         sent = h.controller.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
         wire = module('BodyCmd').BodyCmd.GetRootAs(encode(sent))
-        self.assertEqual((wire.InputStateId(), wire.InputStateTsRealUs()), (100, 1000000))
+        self.assertEqual((wire.InputStateId(), wire.InputStateTsUs()), (100, 1000000))
         self.assertEqual((wire.RuntimeId(), wire.ControlId()), (11, 13))
         self.assertEqual(wire.JointsLength(), 31)
 
@@ -204,13 +211,13 @@ class ExternalControllerTest(unittest.TestCase):
         h.accept_enter()
         h.controller.enter_external(.1)
         command = replace(make_command(99), input_state_id=100,
-                          input_state_ts_real_us=123456,
+                          input_state_ts_us=123456,
                           control_id=77)
         sent = h.controller.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
         self.assertEqual((sent.protocol_version, sent.runtime_id,
                           sent.control_id, sent.session_id, sent.sequence),
-                         (3, 2**64 - 1, 13, 42, 1))
-        self.assertEqual((sent.input_state_id, sent.input_state_ts_real_us), (100, 123456))
+                         (6, 2**64 - 1, 13, 42, 1))
+        self.assertEqual((sent.input_state_id, sent.input_state_ts_us), (100, 123456))
         self.assertEqual(h.transport.published[-1], (BODY_CMD_TOPIC, sent))
 
     def test_body_rejects_explicit_old_runtime_without_allocating(self):
@@ -221,7 +228,7 @@ class ExternalControllerTest(unittest.TestCase):
         for ref in (11, 0, True):
             with self.subTest(ref=ref), self.assertRaises(InvalidCommandError):
                 h.controller.publish(replace(make_command(0), runtime_id=ref,
-                    input_state_id=100, input_state_ts_real_us=123456), target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
+                    input_state_id=100, input_state_ts_us=123456), target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
         self.assertEqual(h.controller._next_external_sequence, 1)
         self.assertFalse(any(topic == BODY_CMD_TOPIC for topic, _ in h.transport.published))
         sent = h.controller.publish(replace(make_command(0), runtime_id=22), target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
@@ -262,7 +269,7 @@ class ExternalControllerTest(unittest.TestCase):
                         if transition == 'runtime':
                             reply = replace(reply, runtime_id=12)
                         else:
-                            reply = replace(reply, info=replace(reply.info, body=replace(reply.info.body, roster_version=reply.info.body.roster_version + 1)))
+                            reply = replace(reply, info=replace(reply.info, body=replace(reply.info.body, layout_fingerprint=reply.info.body.layout_fingerprint + 1)))
                         h.transport.get_robot_info = lambda _: reply
                         with self.assertRaisesRegex(ValueError, 'new connection'):
                             h.controller.get_robot_info(.1)
@@ -843,8 +850,9 @@ class ExternalControllerTest(unittest.TestCase):
     def test_generated_control_views_decode_to_public_values(self) -> None:
         ack = transport_module._decode_control_ack(
             SimpleNamespace(
-                ProtocolVersion=lambda: 4,
+                ProtocolVersion=lambda: 5,
                 Operation=lambda: 2,
+                JointSpace=lambda: 1,
                 RequestId=lambda: b"request-1",
                 Accepted=lambda: True,
                 ErrorCode=lambda: 0,
@@ -856,10 +864,11 @@ class ExternalControllerTest(unittest.TestCase):
         )
         status = transport_module._decode_control_status(
             SimpleNamespace(
-                ProtocolVersion=lambda: 4,
+                ProtocolVersion=lambda: 5,
                 StatusSeq=lambda: 9,
                 CurrentAction=lambda: b"EXTERNAL",
                 ActionPhase=lambda: 4,
+                ActiveJointSpace=lambda: 1,
                 ClientId=lambda: 9,
                 ControlId=lambda: 13,
                 RuntimeId=lambda: 11,
@@ -900,13 +909,13 @@ class ExternalControllerTest(unittest.TestCase):
         with self.assertRaises(ExternalControlTimeoutError):
             harness.controller.wait_body_state(timeout=0.001)
 
-        first = BodyState(
+        first = sample_state(
             state_id=10,
             ts_state_real_us=100,
             joints=(sample_motor(q=0.1, dq=0.2),) * 31,
             runtime_id=11,
         )
-        latest = BodyState(
+        latest = sample_state(
             state_id=11,
             ts_state_real_us=200,
             joints=(sample_motor(q=0.3, dq=0.4),) * 31,
@@ -919,24 +928,24 @@ class ExternalControllerTest(unittest.TestCase):
 
         self.assertIs(harness.controller.wait_body_state(timeout=0.01), latest)
 
-    def test_body_state3_keeps_all_source_association_and_cmd_stays2(self):
+    def test_body_state4_keeps_metadata_and_command_stays6(self):
 
         harness = ControllerHarness(runtime_id=2**64-1)
         self.addCleanup(harness.controller.close)
-        state = BodyState(2**64-1, (sample_motor(),) * 31, runtime_id=2**64-1,
-                          ts_control_us=2**64-2, applied_key_valid=True, association_source_type=2)
+        state = sample_state(2**64-1, (sample_motor(),) * 31, runtime_id=2**64-1,
+                          ts_hw_base_us=2**64-2, applied_policy_id=2)
         harness.transport.emit(BODY_STATE_TOPIC, state)
         self.assertIs(harness.controller.wait_body_state(.01), state)
         self.assertEqual((state.applied_session_id, state.applied_sequence, state.ts_first_output_us), (0, 0, 0))
-        for protocol in (0, 1, 2, 4, 0xffffffff):
+        for protocol in (0, 1, 2, 3, 0xffffffff):
             harness.transport.emit(BODY_STATE_TOPIC, replace(state, protocol_version=protocol))
             self.assertIs(harness.controller.wait_body_state(.01), state)
-        for joints in ((), state.joints[:30], state.joints + state.joints[:1]):
-            harness.transport.emit(BODY_STATE_TOPIC, replace(state, joints=joints))
+        for joints in ((), state.virtual_joints[:30], state.virtual_joints + state.virtual_joints[:1]):
+            harness.transport.emit(BODY_STATE_TOPIC, replace(state, virtual_joints=joints))
             self.assertIs(harness.controller.wait_body_state(.01), state)
         harness.accept_enter()
         harness.controller.enter_external(timeout=.1)
-        self.assertEqual(harness.controller.publish(make_command(0), target_names=_BODY_TEST_TARGETS, required_fields=0x1f).protocol_version, 3)
+        self.assertEqual(harness.controller.publish(make_command(0), target_names=_BODY_TEST_TARGETS, required_fields=0x1f).protocol_version, 6)
 
     def test_status_cache_does_not_regress_or_replace_a_sequence(self) -> None:
         harness = ControllerHarness()
@@ -944,17 +953,17 @@ class ExternalControllerTest(unittest.TestCase):
         current = ControlStatus(runtime_id=11,
             status_seq=2,
             current_action="EXTERNAL",
-            phase=ExternalPhase.RUNNING,
+            phase=ExternalPhase.RUNNING, active_joint_space=1
         )
         duplicate = ControlStatus(runtime_id=11,
             status_seq=2,
             current_action="FIXED_STAND",
-            phase=ExternalPhase.IDLE,
+            phase=ExternalPhase.IDLE, active_joint_space=1
         )
         stale = ControlStatus(runtime_id=11,
             status_seq=1,
             current_action="FIXED_STAND",
-            phase=ExternalPhase.IDLE,
+            phase=ExternalPhase.IDLE, active_joint_space=1
         )
 
         harness.transport.emit(CONTROL_STATUS_TOPIC, current)
@@ -970,19 +979,19 @@ class ExternalControllerTest(unittest.TestCase):
             status_seq=100,
             stamp_monotonic_ns=1_000,
             current_action="EXTERNAL",
-            phase=ExternalPhase.RUNNING,
+            phase=ExternalPhase.RUNNING, active_joint_space=1
         )
         restarted_process = ControlStatus(runtime_id=11,
             status_seq=0,
             stamp_monotonic_ns=2_000,
             current_action="FIXED_STAND",
-            phase=ExternalPhase.IDLE,
+            phase=ExternalPhase.IDLE, active_joint_space=1
         )
         delayed_previous_status = ControlStatus(runtime_id=11,
             status_seq=99,
             stamp_monotonic_ns=900,
             current_action="EXTERNAL",
-            phase=ExternalPhase.RUNNING,
+            phase=ExternalPhase.RUNNING, active_joint_space=1
         )
 
         harness.transport.emit(CONTROL_STATUS_TOPIC, previous_process)
@@ -1016,7 +1025,7 @@ class ExternalControllerTest(unittest.TestCase):
             {request.request_id for request in requests}, {str(fixed_request_id)}
         )
         self.assertEqual([request.client_id for request in requests], [7, 9])
-        self.assertEqual({request.protocol_version for request in requests}, {4})
+        self.assertEqual({request.protocol_version for request in requests}, {5})
         self.assertEqual([request.runtime_id for request in requests], [11, 11])
         self.assertEqual(requests[0].control_id, 0)
         self.assertFalse(hasattr(requests[0], "requested_lease_ms"))
@@ -1106,7 +1115,7 @@ class ExternalControllerTest(unittest.TestCase):
                 status_seq=100,
                 stamp_monotonic_ns=1_000,
                 current_action="FIXED_STAND",
-                phase=ExternalPhase.IDLE,
+                phase=ExternalPhase.IDLE, active_joint_space=1
             ),
         )
 
@@ -1124,7 +1133,7 @@ class ExternalControllerTest(unittest.TestCase):
                         phase=ExternalPhase.RUNNING,
                         client_id=9,
                         control_id=harness.control_id,
-                        generation=harness.generation,
+                        generation=harness.generation, active_joint_space=1
                     ),
                 )
 
@@ -1203,7 +1212,7 @@ class ExternalControllerTest(unittest.TestCase):
                         client_id=9,
                         control_id=harness.control_id,
                         generation=harness.generation,
-                        protocol_version=2,
+                        protocol_version=2, active_joint_space=1
                     ),
                 )
                 harness.transport.emit(
@@ -1212,7 +1221,7 @@ class ExternalControllerTest(unittest.TestCase):
                         current_action="EXTERNAL", phase=ExternalPhase.RUNNING,
                         client_id=9, control_id=harness.control_id,
                         generation=harness.generation,
-                        protocol_version=3),
+                        protocol_version=3, active_joint_space=1),
                 )
 
         harness.transport.on_publish = on_publish
@@ -1350,7 +1359,7 @@ class ExternalControllerTest(unittest.TestCase):
         ]
         self.assertEqual([message.sequence for message in published_commands], [1, 2])
         self.assertEqual(
-            [message.protocol_version for message in published_commands], [3, 3]
+            [message.protocol_version for message in published_commands], [6, 6]
         )
         self.assertEqual(
             [message.session_id for message in published_commands],
@@ -1377,7 +1386,7 @@ class ExternalControllerTest(unittest.TestCase):
                 phase=ExternalPhase.RUNNING,
                 client_id=9,
                 control_id=0,
-                generation=42,
+                generation=42, active_joint_space=1
             ),
         )
 
@@ -1468,12 +1477,12 @@ class ExternalControllerTest(unittest.TestCase):
         invalid_commands = (
             BodyCmd(joints=()),
             BodyCmd(
-                joints=(BodyJointCmd(q=math.nan),)
-                + tuple(BodyJointCmd() for _ in range(30)),
+                joints=(JointCmd(q=math.nan),)
+                + tuple(JointCmd() for _ in range(30)),
             ),
             BodyCmd(
-                joints=(BodyJointCmd(q=True),)
-                + tuple(BodyJointCmd() for _ in range(30)),
+                joints=(JointCmd(q=True),)
+                + tuple(JointCmd() for _ in range(30)),
             ),
         )
         for invalid_command in invalid_commands:
@@ -1486,11 +1495,11 @@ class ExternalControllerTest(unittest.TestCase):
                           float.fromhex('0x1.ffffffp+127'), -float.fromhex('0x1.ffffffp+127')):
                 with self.subTest(field=field, value=value), self.assertRaises(InvalidCommandError):
                     harness.controller.publish(
-                        BodyCmd(joints=tuple(BodyJointCmd(**{field: value}) for _ in range(31))),
+                        BodyCmd(joints=tuple(JointCmd(**{field: value}) for _ in range(31))),
                         target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
                 self.assertEqual(harness.controller._next_external_sequence, 1)
         published = harness.controller.publish(
-            BodyCmd(joints=tuple(BodyJointCmd(q=.5, tau=-.5) for _ in range(31))),
+            BodyCmd(joints=tuple(JointCmd(q=.5, tau=-.5) for _ in range(31))),
             target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
         self.assertEqual((published.session_id, published.sequence), (42, 1))
 
@@ -1521,7 +1530,7 @@ class ExternalControllerTest(unittest.TestCase):
                         h.status(action='EXTERNAL', phase=ExternalPhase.RUNNING, generation=84)
                     elif change == 'body_info':
                         h.transport.get_robot_info = lambda _: replace(
-                            reply, info=replace(reply.info, body=replace(reply.info.body, roster_version=reply.info.body.roster_version + 1)))
+                            reply, info=replace(reply.info, body=replace(reply.info.body, layout_fingerprint=reply.info.body.layout_fingerprint + 1)))
                         h.controller.get_robot_info(.1)
                     elif change == 'owner':
                         status = h.controller.status
@@ -1551,7 +1560,7 @@ class ExternalControllerTest(unittest.TestCase):
         h.accept_enter(); h.controller.enter_external(.1)
         canonical = h.controller._body_info
         reply = h.controller.get_robot_info(.1)
-        rebuilt = replace(canonical, joints=tuple(replace(j) for j in canonical.joints))
+        rebuilt = replace(canonical, virtual_joints=tuple(replace(j) for j in canonical.virtual_joints))
         h.transport.get_robot_info = lambda _: replace(reply, info=replace(reply.info, body=rebuilt))
         original = h.transport._publish_body
         reserved = []
@@ -1572,15 +1581,15 @@ class ExternalControllerTest(unittest.TestCase):
         self.addCleanup(h.controller.close)
         reply = h.controller.get_robot_info(.1)
         # Establish a separate connection with an unknown (invalid) q range.
-        joint = replace(reply.info.body.joints[0], valid_limits=0, q_min=float('nan'))
-        body = replace(reply.info.body, joints=(joint,) + reply.info.body.joints[1:])
+        joint = joint_with_limits(reply.info.body.virtual_joints[0], valid_limits=0, q_min=float('nan'))
+        body = replace(reply.info.body, virtual_joints=(joint,) + reply.info.body.virtual_joints[1:])
         h = ControllerHarness(info_reply=replace(reply, info=replace(reply.info, body=body)))
         self.addCleanup(h.controller.close)
-        rebuilt = replace(body, joints=(replace(joint, q_min=float('nan')),) + body.joints[1:])
+        rebuilt = replace(body, virtual_joints=(joint_with_limits(joint, q_min=float('nan')),) + body.virtual_joints[1:])
         h.transport.get_robot_info = lambda _: replace(reply, info=replace(reply.info, body=rebuilt))
         h.controller.get_robot_info(.1)
         self.assertIs(h.controller._body_info, body)
-        changed = replace(rebuilt, joints=(replace(rebuilt.joints[0], is_mock=True),) + rebuilt.joints[1:])
+        changed = replace(rebuilt, virtual_joints=(replace(rebuilt.virtual_joints[0], is_mock=True),) + rebuilt.virtual_joints[1:])
         h.transport.get_robot_info = lambda _: replace(reply, info=replace(reply.info, body=changed))
         with self.assertRaises(ValueError):
             h.controller.get_robot_info(.1)
@@ -1595,9 +1604,9 @@ class ExternalControllerTest(unittest.TestCase):
         harness.accept_enter()
         status = harness.controller.enter_external(timeout=0.1)
         requests = [m for topic, m in harness.transport.published if topic == CONTROL_REQUEST_TOPIC]
-        self.assertEqual([r.protocol_version for r in requests], [4, 4])
-        self.assertEqual([ack.protocol_version for ack in acks], [4, 4])
-        self.assertEqual(status.protocol_version, 4)
+        self.assertEqual([r.protocol_version for r in requests], [5, 5])
+        self.assertEqual([ack.protocol_version for ack in acks], [5, 5])
+        self.assertEqual(status.protocol_version, 5)
 
     def test_publish_requires_the_public_fixed31_span(self) -> None:
         harness = ControllerHarness()
@@ -1606,7 +1615,7 @@ class ExternalControllerTest(unittest.TestCase):
         harness.controller.enter_external(timeout=0.1)
         for count in (0, 1, 30, 32, 42, 44, 45):
             with self.subTest(count=count), self.assertRaises(InvalidCommandError):
-                harness.controller.publish(BodyCmd(tuple(BodyJointCmd() for _ in range(count))), target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
+                harness.controller.publish(BodyCmd(tuple(JointCmd() for _ in range(count))), target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
         harness.controller.publish(make_command(1), target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
 
     def test_unknown_body_targets_and_nonfinite_slot_are_rejected_before_key(self):
@@ -1616,11 +1625,11 @@ class ExternalControllerTest(unittest.TestCase):
         harness.controller.enter_external(timeout=0.1)
         harness.controller.get_robot_info()
         motors = list(make_command(1).joints)
-        motors[14] = BodyJointCmd(q=math.nan, dq=math.inf)
+        motors[14] = JointCmd(q=math.nan, dq=math.inf)
         with self.assertRaises(InvalidCommandError):
             harness.controller.publish(BodyCmd(tuple(motors)))
-        motors[14] = BodyJointCmd()
-        motors[13] = BodyJointCmd(q=math.nan)
+        motors[14] = JointCmd()
+        motors[13] = JointCmd(q=math.nan)
         with self.assertRaises(InvalidCommandError):
             harness.controller.publish(BodyCmd(tuple(motors)))
         self.assertEqual(harness.controller._next_external_sequence, 1)
@@ -1628,35 +1637,35 @@ class ExternalControllerTest(unittest.TestCase):
         with self.assertRaisesRegex(InvalidCommandError, 'target scope must be explicitly declared'):
             harness.controller.publish(make_command(1))
         self.assertEqual(harness.controller._next_external_sequence, 1)
-        self.assertTrue(harness.controller.get_robot_info().info.body.joints[14].is_mock)
+        self.assertTrue(harness.controller.get_robot_info().info.body.virtual_joints[14].is_mock)
 
     def test_declared_thirty_targets_publish_and_cancel_with_mock_padding(self):
         reply = robot_info_reply()
         body = reply.info.body
-        joints = list(body.joints)
+        joints = list(body.virtual_joints)
         # Slot 0 is a synthetic non-ankle q-only shape: this is local SDK
         # validation only, not proof of any physical producer or adapter.
         for i in (0, 4, 5, 10, 11):
-            joints[i] = replace(joints[i], supported_fields=31, valid_limits=1,
+            joints[i] = joint_with_limits(joints[i], supported_fields=31, valid_limits=1,
                 q_min=-.751 if i in (4, 10) else -.43625,
                 q_max=.414 if i in (4, 10) else .43625,
                 dq_min=0., dq_max=0., tau_min=0., tau_max=0.,
                 kp_min=0., kp_max=0., kd_min=0., kd_max=0.)
-        body = replace(body, joint_names=ASAMPLE_BODY_JOINT_NAMES, joints=tuple(joints))
+        body = named_roster(body, ASAMPLE_BODY_JOINT_NAMES, virtual_joints=joints)
         harness = ControllerHarness(info_reply=replace(reply, info=replace(reply.info, body=body)))
         self.addCleanup(harness.controller.close)
         harness.accept_enter()
         harness.controller.enter_external(.1)
         info = harness.controller.get_robot_info(.1).info.body
-        targets = tuple(name for i, name in enumerate(info.joint_names) if i != 14)
-        self.assertEqual((info.joints[4].supported_fields, info.joints[4].valid_limits,
-                          info.joints[4].kp_min, info.joints[4].kp_max), (31, 1, 0., 0.))
-        command = BodyCmd(tuple(BodyJointCmd(q=.1, kp=1., kd=.5) if i != 14
-                                else BodyJointCmd() for i in range(31)))
+        targets = tuple(name for i, name in enumerate(info.virtual_joint_names) if i != 14)
+        self.assertEqual((info.virtual_joints[4].limits.supported_fields, info.virtual_joints[4].limits.valid_limits,
+                          info.virtual_joints[4].limits.kp_min, info.virtual_joints[4].limits.kp_max), (31, 1, 0., 0.))
+        command = BodyCmd(tuple(JointCmd(q=.1, kp=1., kd=.5) if i != 14
+                                else JointCmd() for i in range(31)))
         sent = harness.controller.publish(command, target_names=targets, required_fields=0x19)
         self.assertEqual((sent.session_id, sent.sequence), (42, 1))
-        all_fields = BodyCmd(tuple(BodyJointCmd(q=.1, dq=.1, tau=.1, kp=1., kd=.5)
-                                   if i != 14 else BodyJointCmd() for i in range(31)))
+        all_fields = BodyCmd(tuple(JointCmd(q=.1, dq=.1, tau=.1, kp=1., kd=.5)
+                                   if i != 14 else JointCmd() for i in range(31)))
         self.assertEqual(harness.controller.publish(all_fields, target_names=targets,
                                                     required_fields=0x1f).sequence, 2)
         def cancel(topic, request):
@@ -1669,30 +1678,30 @@ class ExternalControllerTest(unittest.TestCase):
     def test_declared_mock_target_and_non_target_padding_reject_before_key(self):
         reply = robot_info_reply()
         body = reply.info.body
-        targets = tuple(name for i, name in enumerate(body.joint_names) if i != 14)
+        targets = tuple(name for i, name in enumerate(body.virtual_joint_names) if i != 14)
         for failure in ('mock_target', 'padding', 'undeclared_field', 'empty', 'duplicate', 'unknown',
                         'missing_capability', 'kp_only'):
             with self.subTest(failure=failure):
-                joints = list(body.joints)
+                joints = list(body.virtual_joints)
                 if failure == 'mock_target':
                     joints[0] = replace(joints[0], is_mock=True)
-                    self.assertNotEqual(joints[0].supported_fields, 0)
+                    self.assertNotEqual(joints[0].limits.supported_fields, 0)
                 elif failure == 'missing_capability':
-                    joints[0] = replace(joints[0], supported_fields=0x11)
-                source = replace(reply, info=replace(reply.info, body=replace(body, joints=tuple(joints))))
+                    joints[0] = joint_with_limits(joints[0], supported_fields=0x11)
+                source = replace(reply, info=replace(reply.info, body=replace(body, virtual_joints=tuple(joints))))
                 harness = ControllerHarness(info_reply=source)
                 self.addCleanup(harness.controller.close)
                 harness.accept_enter(); harness.controller.enter_external(.1)
-                values = [BodyJointCmd() for _ in range(31)]
+                values = [JointCmd() for _ in range(31)]
                 if failure == 'padding':
-                    values[14] = BodyJointCmd(q=.1)
+                    values[14] = JointCmd(q=.1)
                 if failure == 'undeclared_field':
-                    values[0] = BodyJointCmd(kp=1.)
+                    values[0] = JointCmd(kp=1.)
                 if failure == 'kp_only':
-                    values[0] = BodyJointCmd(q=0., kp=1.)
+                    values[0] = JointCmd(q=0., kp=1.)
                 if failure == 'kp_only':
-                    self.assertLessEqual(joints[0].q_min, 0.)
-                    self.assertGreaterEqual(joints[0].q_max, 0.)
+                    self.assertLessEqual(joints[0].limits.q_min, 0.)
+                    self.assertGreaterEqual(joints[0].limits.q_max, 0.)
                 declared = (() if failure == 'empty' else targets + (targets[0],) if failure == 'duplicate'
                             else targets + ('not-in-roster',) if failure == 'unknown' else targets)
                 with self.assertRaises(InvalidCommandError):
@@ -1707,24 +1716,24 @@ class ExternalControllerTest(unittest.TestCase):
             with self.subTest(known_limits=known_limits):
                 reply = robot_info_reply()
                 body = reply.info.body
-                joints = list(body.joints)
+                joints = list(body.virtual_joints)
                 for i in (0, 1):
-                    joints[i] = replace(joints[i],
+                    joints[i] = joint_with_limits(joints[i],
                         valid_limits=0x1f if known_limits else 0,
                         q_min=-.5 if known_limits else math.nan,
                         q_max=.5 if known_limits else math.nan,
                         dq_min=-.5, dq_max=.5, tau_min=-.5, tau_max=.5,
                         kp_min=0., kp_max=.5, kd_min=0., kd_max=.5)
-                body = replace(body, joints=tuple(joints))
+                body = replace(body, virtual_joints=tuple(joints))
                 harness = ControllerHarness(info_reply=replace(reply, info=replace(reply.info, body=body)))
                 self.addCleanup(harness.controller.close)
                 harness.accept_enter()
                 harness.controller.enter_external(.1)
-                values = [BodyJointCmd() for _ in range(31)]
-                values[0] = BodyJointCmd(q=-1.8, dq=-1.8, tau=-1.8, kp=-1.8, kd=-1.8)
-                values[1] = BodyJointCmd(q=1.8, dq=1.8, tau=1.8, kp=1.8, kd=1.8)
+                values = [JointCmd() for _ in range(31)]
+                values[0] = JointCmd(q=-1.8, dq=-1.8, tau=-1.8, kp=-1.8, kd=-1.8)
+                values[1] = JointCmd(q=1.8, dq=1.8, tau=1.8, kp=1.8, kd=1.8)
                 sent = harness.controller.publish(BodyCmd(tuple(values)),
-                    target_names=body.joint_names[:2], required_fields=0x1f)
+                    target_names=body.virtual_joint_names[:2], required_fields=0x1f)
                 self.assertEqual(sent.joints[:2], tuple(values[:2]))
                 self.assertEqual((sent.session_id, sent.sequence), (42, 1))
                 self.assertEqual([message for topic, message in harness.transport.published
@@ -1739,7 +1748,7 @@ class ExternalControllerTest(unittest.TestCase):
                                            3.4028235e38, -3.4028235e38), 1):
             with self.subTest(value=value):
                 self.assertTrue(math.isfinite(struct.unpack('<f', struct.pack('<f', value))[0]))
-                command = BodyCmd(tuple(BodyJointCmd(q=value) for _ in range(31)))
+                command = BodyCmd(tuple(JointCmd(q=value) for _ in range(31)))
                 sent = harness.controller.publish(command, target_names=_BODY_TEST_TARGETS,
                                                   required_fields=1)
                 self.assertEqual((sent.joints[0].q, sent.sequence), (value, sequence))
@@ -1874,7 +1883,7 @@ class RuntimeIdentityR3Test(unittest.TestCase):
             if request.operation == ControlOperation.COMMIT:
                 transport.emit(CONTROL_STATUS_TOPIC, ControlStatus(
                     1, 'EXTERNAL', ExternalPhase.RUNNING, client_id=9,
-                    control_id=13, generation=17, runtime_id=11))
+                    control_id=13, generation=17, runtime_id=11, active_joint_space=1))
 
         transport.on_publish = publish
         self.assertEqual(controller.enter_external(.1).generation, 17)
@@ -1898,7 +1907,7 @@ class RuntimeIdentityR3Test(unittest.TestCase):
         creating_runtime = controller._runtime_binding.runtime_id
         transport.emit(CONTROL_STATUS_TOPIC, ControlStatus(
             1, 'EXTERNAL', ExternalPhase.RUNNING, client_id=2,
-            control_id=3, generation=1, runtime_id=99))
+            control_id=3, generation=1, runtime_id=99, active_joint_space=1))
         self.assertIsNone(controller.status)
         transport.get_robot_info = lambda timeout: replace(
             robot_info_reply(), runtime_id=12)
@@ -2038,7 +2047,7 @@ class RuntimeIdentityR3Test(unittest.TestCase):
             if request.operation == ControlOperation.COMMIT:
                 transport.emit(CONTROL_STATUS_TOPIC, ControlStatus(
                     1, 'HUMANOID_TELEOP', ExternalPhase.RUNNING, client_id=9,
-                    control_id=13, generation=17, runtime_id=11))
+                    control_id=13, generation=17, runtime_id=11, active_joint_space=1))
         transport.on_publish = reply
         self.assertEqual(controller.enter_control('HUMANOID_TELEOP', .1).generation, 17)
         transport._prepare_body_output.assert_not_called()
@@ -2165,9 +2174,9 @@ _LIFECYCLE_OPS = [ControlOperation.PREPARE, ControlOperation.COMMIT, ControlOper
 
 class LayoutFingerprintHandshakeTest(unittest.TestCase):
     @staticmethod
-    def _layout_reply(roster_version: int, layout_fingerprint: int, *, runtime_id: int = _HANDSHAKE_RUNTIME_ID):
+    def _layout_reply(layout_fingerprint: int, *, runtime_id: int = _HANDSHAKE_RUNTIME_ID):
         reply = robot_info_reply()
-        body = replace(reply.info.body, roster_version=roster_version, layout_fingerprint=layout_fingerprint)
+        body = replace(reply.info.body, layout_fingerprint=layout_fingerprint)
         return replace(reply, runtime_id=runtime_id, info=replace(reply.info, body=body))
 
     @staticmethod
@@ -2186,19 +2195,19 @@ class LayoutFingerprintHandshakeTest(unittest.TestCase):
                 transport.emit(CONTROL_STATUS_TOPIC, ControlStatus(
                     status_seq=seq[0], current_action=action, phase=ExternalPhase.RUNNING,
                     client_id=_HANDSHAKE_CLIENT_ID, control_id=_HANDSHAKE_CONTROL_ID,
-                    generation=_HANDSHAKE_GENERATION, runtime_id=runtime_id,
+                    generation=_HANDSHAKE_GENERATION, runtime_id=runtime_id, active_joint_space=1
                 ))
             elif request.operation == ControlOperation.CANCEL:
                 seq[0] += 1
                 transport.emit(CONTROL_STATUS_TOPIC, ControlStatus(
                     status_seq=seq[0], current_action='PASSIVE', phase=ExternalPhase.IDLE,
-                    client_id=0, control_id=0, generation=0, runtime_id=runtime_id,
+                    client_id=0, control_id=0, generation=0, runtime_id=runtime_id, active_joint_space=1
                 ))
 
         transport.on_publish = on_publish
 
     def test_bsample_handshake_echoes_layout_fingerprint_for_external_and_pull_controllers(self):
-        reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, _BSAMPLE_LAYOUT_FINGERPRINT)
+        reply = self._layout_reply(_BSAMPLE_LAYOUT_FINGERPRINT)
         for cls, action in itertools.product((ExternalController, PullController), ('EXTERNAL', 'HUMANOID_TELEOP')):
             with self.subTest(controller=cls.__name__, action=action):
                 transport = FakeTransport()
@@ -2222,10 +2231,10 @@ class LayoutFingerprintHandshakeTest(unittest.TestCase):
                     [_BSAMPLE_LAYOUT_FINGERPRINT] * len(_LIFECYCLE_OPS),
                 )
 
-    def test_asample_legacy_and_fingerprinted_handshake_remain_compatible(self):
-        for fingerprint in (0, _ASAMPLE_LAYOUT_FINGERPRINT):
+    def test_asample_fingerprinted_handshake(self):
+        for fingerprint in (_ASAMPLE_LAYOUT_FINGERPRINT,):
             with self.subTest(fingerprint=fingerprint):
-                reply = self._layout_reply(LEGACY_BODY_ROSTER_VERSION, fingerprint)
+                reply = self._layout_reply(fingerprint)
                 transport = FakeTransport()
                 transport.get_robot_info = lambda _timeout: reply
                 controller = ExternalController(client_id=_HANDSHAKE_PROPOSED_CLIENT_ID, _transport=transport)
@@ -2239,8 +2248,8 @@ class LayoutFingerprintHandshakeTest(unittest.TestCase):
                 self.assertEqual([req.layout_fingerprint for req in requests], [fingerprint] * len(_LIFECYCLE_OPS))
 
     def test_layout_fingerprint_fail_closed_zero_drift_and_publish_guard(self):
-        # (a) Non-legacy roster_version > 1 with layout_fingerprint == 0 fails before _prepare_body_output().
-        zero_reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, 0)
+        # (a) BodyInfo with layout_fingerprint == 0 fails before _prepare_body_output().
+        zero_reply = self._layout_reply(0)
         transport = FakeTransport()
         transport.get_robot_info = lambda _timeout: zero_reply
         transport._prepare_body_output = mock.Mock(side_effect=AssertionError('must fail before prepare'))
@@ -2254,8 +2263,8 @@ class LayoutFingerprintHandshakeTest(unittest.TestCase):
         self.assertIsNone(controller._request_id)
 
         # (b) Same runtime_id rediscovery with drifted layout_fingerprint retires the connection.
-        first_reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, _BSAMPLE_LAYOUT_FINGERPRINT)
-        drifted_reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, _DRIFTED_LAYOUT_FINGERPRINT)
+        first_reply = self._layout_reply(_BSAMPLE_LAYOUT_FINGERPRINT)
+        drifted_reply = self._layout_reply(_DRIFTED_LAYOUT_FINGERPRINT)
         drift_transport = FakeTransport()
         drift_transport.get_robot_info = lambda _timeout: first_reply
         drift_controller = ExternalController(client_id=_HANDSHAKE_PROPOSED_CLIENT_ID, _transport=drift_transport)
@@ -2285,7 +2294,7 @@ class LayoutFingerprintHandshakeTest(unittest.TestCase):
 
     def test_layout_mismatch_error_code_reports_diagnostic_and_cancels_on_commit_reject(self):
         server_reason = 'body layout fingerprint missing or different from startup'
-        reply = self._layout_reply(_BSAMPLE_ROSTER_VERSION, _BSAMPLE_LAYOUT_FINGERPRINT)
+        reply = self._layout_reply(_BSAMPLE_LAYOUT_FINGERPRINT)
         for reject_op in (ControlOperation.PREPARE, ControlOperation.COMMIT):
             with self.subTest(reject_op=reject_op):
                 transport = FakeTransport()

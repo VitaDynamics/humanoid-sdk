@@ -31,6 +31,12 @@
 namespace py = pybind11;
 namespace vt = vita::trace;
 namespace {
+// Public generic emit keeps its original limits. Native body records have
+// separate capacity for both spaces and their associated timestamps.
+constexpr size_t kEmitValues = 256;
+constexpr size_t kEmitTimes = 128;
+constexpr size_t kEmitValidity = 256;
+
 using locomotion_trace::kValues;
 using locomotion_trace::kTimes;
 using locomotion_trace::kIntegers;
@@ -404,8 +410,8 @@ class Session {
       r.outcome = outcome; r.ids = ids;
       r.n_values = CopyValues(values, r.values);
       r.n_integers = CopyBuffer(integers, r.integers);
-      r.n_times = CopyBuffer(times_us, r.times_us);
-      r.n_validity = CopyBuffer(validity, r.validity);
+      r.n_times = CopyBuffer(times_us, r.times_us, kEmitTimes);
+      r.n_validity = CopyBuffer(validity, r.validity, kEmitValidity);
     });
   }
 
@@ -444,10 +450,10 @@ class Session {
 
  private:
   friend class SdkCapture;
-  template <class T, size_t N> static uint16_t CopyBuffer(py::object source, std::array<T, N>& dest) {
+  template <class T, size_t N> static uint16_t CopyBuffer(py::object source, std::array<T, N>& dest, size_t limit = N) {
     if (source.is_none()) return 0;
     const auto b = py::buffer(source).request();
-    if (b.ndim != 1 || b.size > static_cast<py::ssize_t>(N) ||
+    if (b.ndim != 1 || b.size > static_cast<py::ssize_t>(limit) ||
         b.itemsize != sizeof(T) || b.strides[0] != sizeof(T) ||
         b.format != py::format_descriptor<T>::format())
       throw py::value_error("trace requires bounded contiguous native-endian typed buffers");
@@ -457,7 +463,7 @@ class Session {
   static uint16_t CopyValues(py::object source, std::array<double, kValues>& dest) {
     if (source.is_none()) return 0;
     const auto b = py::buffer(source).request();
-    if (b.ndim != 1 || b.size > static_cast<py::ssize_t>(kValues) || b.strides[0] != b.itemsize)
+    if (b.ndim != 1 || b.size > static_cast<py::ssize_t>(kEmitValues) || b.strides[0] != b.itemsize)
       throw py::value_error("trace numeric values require bounded contiguous buffers");
     if (b.format == py::format_descriptor<double>::format() && b.itemsize == sizeof(double))
       std::memcpy(dest.data(), b.ptr, static_cast<size_t>(b.size) * sizeof(double));

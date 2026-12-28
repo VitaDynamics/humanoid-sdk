@@ -49,15 +49,18 @@ class ReferenceSession:
 
 
 def synthetic_state(policy):
-    from locomotion_aorta import BodyJointState, BodyImuSample, BodyImuState
+    from locomotion_aorta import BodyImuState, BodySampleStatus, MotorJointState, VirtualJointState
     from locomotion_aorta._policy_state import PolicyFeedback
     positions = [0.] * 31
     for p, i in enumerate(policy.mapping):
         positions[i] = float(policy.contract.default[p])
-    return PolicyFeedback(1, tuple(BodyJointState(q=q) for q in positions),
-                          ts_state_real_us=1_000_000, attitude_valid=True,
-                          imu_states=(BodyImuSample(0, BodyImuState((1., 0., 0., 0.),
-                                      (0., 0., 0.), (0., 0., 9.8), (0., 0., 0.)), 1),))
+    zero = (0., 0., 0.)
+    hip = BodyImuState(0, 0, 0, 0, (1., 0., 0., 0.), zero, (0., 0., 9.8),
+                       zero, zero, 0., 0, BodySampleStatus.OK, BodySampleStatus.UNCONFIGURED)
+    return PolicyFeedback(1, tuple(MotorJointState(q=q) for q in positions),
+                          tuple(VirtualJointState(q=q) for q in positions),
+                          ts_state_real_us=1_000_000, imu_states=(hip,),
+                          virtual_joint_valid_mask=(1 << len(positions)) - 1)
 
 
 def replay_states(path, steps, period):
@@ -218,9 +221,9 @@ def infer_step(model, policy, session, state, cycle, *, record_time=0):
     action = model.infer(obs)
     after_mono, after_wall = time.monotonic_ns(), time.time_ns()
     command, decoded = policy.decode(action, input_state_id=state.state_id,
-                                      input_state_ts_real_us=state.ts_state_real_us)
+                                      input_state_ts_us=state.ts_state_real_us)
     row = dict(kind='step', cycle=cycle, input_state_id=state.state_id,
-               input_state_ts_real_us=state.stamp_ns//1000,
+               input_state_ts_us=state.stamp_ns//1000,
                robot_state_pub_us=state.ts_state_pub_us,
                received_monotonic_ns=state.received_monotonic_ns,
                acquired_monotonic_ns=acquired_mono, before_infer_monotonic_ns=before_mono,
@@ -238,8 +241,8 @@ def infer_step(model, policy, session, state, cycle, *, record_time=0):
                applied_session_id=state.applied_session_id,
                applied_sequence=state.applied_sequence,
                ts_first_output_us=state.ts_first_output_us,
-               joint_error_codes=(state.error_code.tolist() if hasattr(state, "error_code")
-                                  else [j.error_code for j in state.joints]))
+               joint_error_codes=(state.motor_error_code.tolist() if hasattr(state, "motor_error_code")
+                                  else [j.error_code for j in state.motor_joints]))
     row.update(state_log_fields(state))
     row.update(S2=acquired_wall,S3=before_wall,S4=after_wall,S5=NOT_MEASURED,S6=NOT_MEASURED,publish_result='not_called')
     # Capture real input evidence: no inference-input/state-ID placeholders.
@@ -469,10 +472,10 @@ def main():
                     from locomotion_aorta._policy_state import format_robot_info
                     print(format_robot_info(response))
                     recorder.write(dict(kind='roster', names=policy.order,
-                                        roster_version=response.info.body.roster_version,
-                                        is_mock=[j.is_mock for j in response.info.body.joints],
-                                        supported_fields=[j.supported_fields for j in response.info.body.joints],
-                                        valid_limits=[j.valid_limits for j in response.info.body.joints]))
+                                        layout_fingerprint=response.info.body.layout_fingerprint,
+                                        is_mock=[j.is_mock for j in response.info.body.virtual_joints],
+                                        supported_fields=[j.limits.supported_fields for j in response.info.body.virtual_joints],
+                                        valid_limits=[j.limits.valid_limits for j in response.info.body.virtual_joints]))
                     summary = live(model, policy, args, recorder, controller, stop=stop,
                                    source=source)
             finally:

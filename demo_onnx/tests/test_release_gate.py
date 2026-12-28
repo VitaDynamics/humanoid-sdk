@@ -14,7 +14,7 @@ TOOL = Path(__file__).resolve().parents[1] / "tools/wheels.py"
 spec = importlib.util.spec_from_file_location("native_wheel_tool", TOOL)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-SDK_VERSION = "1.0.4rc1"  # Independent release contract, not read back from the auditor.
+SDK_VERSION = "2.0.0rc1"  # Independent release contract, not read back from the auditor.
 
 
 class ReleaseGateTest(unittest.TestCase):
@@ -35,8 +35,11 @@ class ReleaseGateTest(unittest.TestCase):
             elf[:6] = b"\x7fELF\x02\x01"
             struct.pack_into("<H", elf, 18, 62)
             compatibility = json.loads((Path(__file__).resolve().parents[2] / "compatibility.json").read_text())
-            expected = compatibility["humanoid_msgs_version"]
-            for version in (expected, "0.1.5", "0.1.4", "0.0.0+g80a154209739"):
+            expected = "0.2.0+pr156"
+            self.assertEqual(compatibility["humanoid_msgs_version"], expected)
+            self.assertEqual(compatibility["native_input_provenance"]["schema_release_tag"],
+                             "humanoid-msgs-0.2.0+pr156")
+            for version in (expected, "0.2.0", "0.2.0rc1", "0.1.10"):
                 with self.subTest(humanoid_msgs=version):
                     with zipfile.ZipFile(path, "w") as wheel:
                         wheel.writestr(info + "/WHEEL",

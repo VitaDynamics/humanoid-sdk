@@ -179,9 +179,13 @@ def _application_status(index):
             if any(evidence[k] != row[k] for k in ('runtime_id', 'state_id', 'session_id', 'command_sequence')):
                 continue
         flags = evidence['integers']
-        # Source 1/2 are the existing EXTERNAL/TRACKING owners. Policy,
-        # replay and safety-hold samples are not silently relabelled SDK output.
-        if len(flags) < 3 or flags[:2] != [31, 1] or flags[2] not in (1, 2):
+        # v4 supplies an explicit policy ID. In earlier trace records the
+        # owner flag and valid-key bit had a different layout.
+        if len(flags) == 7:
+            external = flags[2] == 1
+        else:
+            external = len(flags) == 3 and flags[:2] == [31, 1] and flags[2] in (1, 2)
+        if not external:
             continue
         key = tuple(uint_text(row[k]) for k in ('runtime_id', 'session_id', 'command_sequence'))
         if not all(int(v) for v in key):
@@ -262,11 +266,8 @@ def _feedback(index, destination):
         elif document.get('type') == 'robot_info_reply':
             info = value.get('info') or {}
             body = info.get('body') or {}
-            names, joints = body.get('joint_names', []), body.get('joints', [])
-            if len(names) != len(joints):
-                continue
-            axes = [dict(name=name, unit='rad', is_mock=joint.get('is_mock'))
-                    for name, joint in zip(names, joints)]
+            axes = [dict(name=joint.get('name'), unit='rad', is_mock=joint.get('is_mock'))
+                    for joint in body.get('motor_joints', [])]
             runtime, stream = value.get('runtime_id', 0), 1
         else:
             continue
@@ -277,7 +278,7 @@ def _feedback(index, destination):
         if not row['values'] or not row['integers']:
             continue  # Linked cache views are not new payload samples.
         axes = row['integers'][0]
-        if not 0 < axes <= 31 or len(row['values']) < axes or len(row['validity']) < axes:
+        if not 0 < axes <= 64 or len(row['values']) < axes or len(row['validity']) < axes:
             continue
         for axis in range(axes):
             value = row['values'][axis]
@@ -438,7 +439,8 @@ def _mcap_export(index, destination, sources):
                             reason = 'key matched; payload/layout equivalence and robot admission are not inferred'
                         else:
                             association = 'AMBIGUOUS' if candidates else 'UNMATCHED'
-                elif root == 'lowlevel.BodyState' and data.get('applied_key_valid') and data.get('association_source_type') == 1:
+                elif (root == 'lowlevel.BodyState' and data.get('applied_policy_id') == 1
+                      and data.get('applied_session_id')):
                     key = tuple(uint_text(data[k]) for k in ('runtime_id', 'applied_session_id', 'applied_sequence'))
                     candidates = list(db.execute('SELECT id FROM commands WHERE runtime=? AND session=? '
                         'AND sequence=? AND stream=1 LIMIT 2', key))

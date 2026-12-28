@@ -132,7 +132,7 @@ class EndEffectorClient:
         self._read_only = read_only
         self._bindings = codec.load_bindings()
         self._node = connection.transport.node
-        self._topic = '/sdk/foot_humanoid/end_effector/' + side
+        self._topic = '/end_effector/' + side
         self._condition = threading.Condition()
         self._publish_lock = threading.RLock()
         self._closed = False

@@ -7,8 +7,8 @@ import unittest
 from types import SimpleNamespace
 import flatbuffers
 from locomotion_aorta import (
-    BodyCmd, BodyJointCmd, BodyCmdAction, BodySampleStatus, BodyImuLocation,
-    BodySlotRole, ServiceStatus, BodyStateSnapshot,
+    BodyCmd, JointCmd, BodyCmdAction, BodySampleStatus, BodyImuLocation,
+    JointSpace, ServiceStatus, BodyStateSnapshot,
 )
 from locomotion_aorta import _body_codec as codec
 from locomotion_aorta.transport import _fill_body_cmd
@@ -22,9 +22,9 @@ def module(name):
 
 
 def make_command(seed=0):
-    return BodyCmd(tuple(BodyJointCmd(i + seed + .125, -i - .25, i * .5, i + 1., .75)
+    return BodyCmd(tuple(JointCmd(i + seed + .125, -i - .25, i * .5, i + 1., .75)
                             for i in range(31)), action=BodyCmdAction.EXTERNAL,
-                  session_id=42, sequence=7, input_state_id=123, input_state_ts_real_us=456,
+                  session_id=42, sequence=7, input_state_id=123, input_state_ts_us=456,
                   ts_client_created_us=789, ts_client_send_us=901,
                   runtime_id=11, control_id=13)
 
@@ -35,10 +35,10 @@ def encode(command, *, generated=False, initial_size=1, prefix=0):
         builder.CreateByteVector(bytes(prefix))
     m = module('BodyCmd')
     if generated:
-        joint = module('BodyJointCmd')
+        joint = module('JointCmd')
         m.BodyCmdStartJointsVector(builder, len(command.joints))
         for value in reversed(command.joints):
-            joint.CreateBodyJointCmd(builder, value.q, value.dq, value.tau, value.kp, value.kd)
+            joint.CreateJointCmd(builder, value.q, value.dq, value.tau, value.kp, value.kd)
         vector = builder.EndVector()
         m.BodyCmdStart(builder)
         m.BodyCmdAddAortaHeader(builder, 0)
@@ -48,9 +48,12 @@ def encode(command, *, generated=False, initial_size=1, prefix=0):
         m.BodyCmdAddSessionId(builder, command.session_id)
         m.BodyCmdAddSequence(builder, command.sequence)
         m.BodyCmdAddInputStateId(builder, command.input_state_id)
-        m.BodyCmdAddInputStateTsRealUs(builder, command.input_state_ts_real_us)
+        m.BodyCmdAddInputStateTsUs(builder, command.input_state_ts_us)
         m.BodyCmdAddTsClientCreatedUs(builder, command.ts_client_created_us)
         m.BodyCmdAddTsClientSendUs(builder, command.ts_client_send_us)
+        m.BodyCmdAddLayoutFingerprint(builder, command.layout_fingerprint)
+        m.BodyCmdAddInferDurationUs(builder, command.infer_duration_us)
+        m.BodyCmdAddJointSpace(builder, command.joint_space)
         m.BodyCmdAddAction(builder, command.action)
         quat = command.root_quat or (1., 0., 0., 0.)
         m.BodyCmdAddRootQuat(builder, module('RootQuatWxyz').CreateRootQuatWxyz(builder, *quat))
@@ -65,66 +68,59 @@ def encode(command, *, generated=False, initial_size=1, prefix=0):
 
 
 def make_state(*, error_codes=None, runtime_id=None):
-    builder = flatbuffers.Builder(1)
-    # All IMUs retain clocks/rpy; deliberately use HEAD,TRUNK,HIP order.
-    imu_module = module('BodyImuSample')
-    imus = []
-    for location in (BodyImuLocation.HEAD, BodyImuLocation.TRUNK, BodyImuLocation.HIP):
-        imu_module.BodyImuSampleStart(builder)
-        imu_module.BodyImuSampleAddLocation(builder, location)
-        imu_module.BodyImuSampleAddState(builder, module('BodyImuState').CreateBodyImuState(
-            builder, (1., 0., 0., 0.), (.1, .2, .3), (0., 0., 9.81), (-1., 2., 3.)))
-        imu_module.BodyImuSampleAddStatus(builder, BodySampleStatus.OK)
-        imu_module.BodyImuSampleAddTsSampledUs(builder, 101)
-        imu_module.BodyImuSampleAddTsAcquiredHwUs(builder, 102)
-        imu_module.BodyImuSampleAddTsIngestedUs(builder, 103)
-        imu_module.BodyImuSampleAddTsAssembledUs(builder, 104)
-        imus.append(imu_module.BodyImuSampleEnd(builder))
     m = module('BodyState')
-    m.BodyStateStartImuStatesVector(builder, len(imus))
-    for imu in reversed(imus): builder.PrependUOffsetTRelative(imu)
-    imus = builder.EndVector()
-    cols = [tuple(range(31)), tuple(1000 + i for i in range(31)), tuple(2000 + i for i in range(31)),
-            tuple(math.nan if i == 14 else i + .125 for i in range(31)),
-            (-.25,) * 31, (-.75,) * 31, tuple(0xfffffff9 if i == 30 else 0 if i in (0,14,15) else 3 if i == 1 else 8 if i == 2 else 255 if i == 3 else i for i in range(31))]
+    motor = module('MotorJointState').MotorJointStateT
+    virtual = module('VirtualJointState').VirtualJointStateT
+    imu = module('BodyImuState').BodyImuStateT
+    errors = (0, 3, 8, 255, *range(4, 14), 0, 0, *range(16, 30), 0xfffffff9)
     if error_codes is not None:
-        cols[-1] = tuple(error_codes)
-    m.BodyStateStartJointsVector(builder, 31)
-    for values in reversed(tuple(zip(*cols))):
-        module('BodyJointState').CreateBodyJointState(builder, *values)
-    joints = builder.EndVector()
-    m.BodyStateStart(builder)
-    m.BodyStateAddProtocolVersion(builder, 3)
-    m.BodyStateAddStateId(builder, 91)
-    m.BodyStateAddTsStateRealUs(builder, 1_234_567)
-    m.BodyStateAddTsStatePubUs(builder, 1_234_890)
-    m.BodyStateAddImuStates(builder, imus)
-    m.BodyStateAddAttitudeValid(builder, True)
-    m.BodyStateAddJoints(builder, joints)
-    m.BodyStateAddRuntimeId(builder, BODY_RUNTIME_ID if runtime_id is None else runtime_id)
-    builder.Finish(m.BodyStateEnd(builder))
+        errors = error_codes
+    motors = [motor(i, i + 1000, i + 2000, math.nan if i == 14 else i + .125,
+                    -.25, -.75, code, 27, 39, 4800, BodySampleStatus.OK)
+              for i, code in enumerate(errors)]
+    zero = (0., 0., 0.)
+    imus = [imu(101, 102, 103, 104, (1., 0., 0., 0.), (.1, .2, .3), (0., 0., 9.81),
+                (-1., 2., 3.), zero, 28., location, BodySampleStatus.OK,
+                BodySampleStatus.UNCONFIGURED)
+            for location in (BodyImuLocation.HEAD, BodyImuLocation.TRUNK, BodyImuLocation.HIP)]
+    state = m.BodyStateT(
+        protocolVersion=4, stateId=91, tsStateRealUs=1_234_567, tsStatePubUs=1_234_890,
+        runtimeId=BODY_RUNTIME_ID if runtime_id is None else runtime_id, tsHwBaseUs=1_200_000,
+        imuStates=imus, motorJoints=motors,
+        virtualJoints=[virtual(q=i + .125, dq=-.25, tauEst=-.75) for i in range(31)],
+        virtualJointValidMask=((1 << 31) - 1) ^ (1 << 14),
+    )
+    builder = flatbuffers.Builder(1)
+    builder.Finish(state.Pack(builder))
     data = bytes(builder.Output())
     return data, m.BodyState.GetRootAs(data)
 
 
-def _minimal_joints_vector(builder):
-    m = module('BodyState')
-    joint = module('BodyJointState')
-    m.BodyStateStartJointsVector(builder, 31)
-    for _ in range(31):
-        joint.CreateBodyJointState(builder, 0, 0, 0, 0., 0., 0., 0)
-    return builder.EndVector()
+def wire_body_info(fingerprint=1):
+    body = module('BodyInfo').BodyInfoT(layoutFingerprint=fingerprint, supportedJointSpaces=3)
+    limits = module('JointLimitsSpec').JointLimitsSpecT(
+        supportedFields=31, validLimits=1, qMin=-.5, qMax=1.5)
+    body.virtualJoints = [module('VirtualJointInfo').VirtualJointInfoT(
+        index=i, name=f'j{i}', isMock=i == 14, limits=None if i == 14 else limits)
+        for i in range(31)]
+    body.motorJoints = [module('MotorJointInfo').MotorJointInfoT(
+        index=idx, name=j.name, bus='can5', nodeId=j.index + 1, limits=limits)
+        for idx, j in enumerate(j for j in body.virtualJoints if not j.isMock)]
+    mechanism = module('ParallelMechanismInfo').ParallelMechanismInfoT(
+        name='ankle', motorIndices=[4, 5], virtualIndices=[4, 5])
+    body.parallelMechanisms = [mechanism]
+    body.policies = ['', 'EXTERNAL']
+    return body
 
 
 class BodyCodecTest(unittest.TestCase):
     def test_plain_body_capability_valid_zero_and_unknown_limits(self):
-        from locomotion_aorta import BodyJointCapability
-        absent = BodyJointCapability(14, BodySlotRole.ACTIVE, True, 0, 0,
-                                     math.nan, math.nan, 0., 0., 0., 0., 0., 0., 0., 0.)
+        from locomotion_aorta import JointLimitsSpec
+        from body_fixtures import robot_info_reply
+        absent = robot_info_reply().info.body.virtual_joints[14]
         self.assertTrue(absent.is_mock)
-        self.assertEqual(absent.valid_limits, 0)
-        zero = BodyJointCapability(0, BodySlotRole.ACTIVE, False, 1, 1,
-                                   0., 0., 0., 0., 0., 0., 0., 0., 0., 0.)
+        self.assertEqual(absent.limits.valid_limits, 0)
+        zero = JointLimitsSpec(1, 1, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.)
         self.assertEqual((zero.q_min, zero.q_max), (0., 0.))
         with self.assertRaisesRegex(ValueError, 'invalid valid limit: q'):
             dataclasses.replace(zero, q_min=math.nan)
@@ -137,20 +133,20 @@ class BodyCodecTest(unittest.TestCase):
                                            ServiceStatus.UNAVAILABLE, 'no device')
         failed = EndEffectorCapability(2, False, None, False,
                                        ServiceStatus.INTERNAL_ERROR, 'initialization failed')
-        info = RobotInfo(2, 0, None, (no_device, failed))
+        info = RobotInfo(3, 0, None, (no_device, failed))
         self.assertTrue(info.end_effectors[0].is_mock)
         self.assertFalse(info.end_effectors[0].ready)
         self.assertFalse(info.end_effectors[1].is_mock)
         self.assertFalse(info.end_effectors[1].ready)
         self.assertEqual(info.end_effectors[1].reason, 'initialization failed')
         with self.assertRaisesRegex(ValueError, 'ordered LEFT and RIGHT'):
-            RobotInfo(2, 0, None, (failed, no_device))
+            RobotInfo(3, 0, None, (failed, no_device))
         with self.assertRaisesRegex(ValueError, 'boolean'):
             EndEffectorCapability(1, 1, None, False, ServiceStatus.UNAVAILABLE, 'no device')
 
     def test_robot_info_preserves_service_status_without_descriptor_confirmation(self):
         from aorta.services.humanoid_locomotion.GetRobotInfoResponse import GetRobotInfoResponseT, GetRobotInfoResponse
-        info = module('RobotInfo').RobotInfoT(protocolVersion=2, tsInfoUs=987, endEffectors=[
+        info = module('RobotInfo').RobotInfoT(protocolVersion=3, tsInfoUs=987, endEffectors=[
             module('EndEffectorCapability').EndEffectorCapabilityT(
                 side=side, isMock=True, ready=False, status=ServiceStatus.UNAVAILABLE,
                 reason='no endpoint') for side in (1, 2)])
@@ -163,7 +159,7 @@ class BodyCodecTest(unittest.TestCase):
         self.assertFalse(hasattr(result.info, 'committed_descriptor_ref'))
         self.assertEqual((result.status, result.error_message, result.info.protocol_version,
                           result.info.ts_info_us),
-            (ServiceStatus.PARTIAL_SUCCESS, 'right unavailable', 2, 987))
+            (ServiceStatus.PARTIAL_SUCCESS, 'right unavailable', 3, 987))
         self.assertEqual(tuple(e.side for e in result.info.end_effectors), (1, 2))
         self.assertIsNone(result.info.body)
 
@@ -185,7 +181,7 @@ class BodyCodecTest(unittest.TestCase):
                         self.assertEqual(view.ControlId(), 13)
                         self.assertIsNotNone(view.RootQuat())
 
-    def test_compact_command_vector_id8_is_distinct_from_state_id9(self):
+    def test_compact_command_vector_id8_is_distinct_from_action_id9(self):
         # Construct the new table directly: this test can run before regenerating
         # BodyCmd bindings, and cannot accidentally inherit their former id9.
         from flatbuffers.table import Table
@@ -193,58 +189,59 @@ class BodyCodecTest(unittest.TestCase):
         builder = flatbuffers.Builder(1)
         builder.StartVector(20, 31, 4)
         for joint in reversed(command.joints):
-            module('BodyJointCmd').CreateBodyJointCmd(
+            module('JointCmd').CreateJointCmd(
                 builder, joint.q, joint.dq, joint.tau, joint.kp, joint.kd)
         vector = builder.EndVector()
-        builder.StartObject(11)
+        builder.StartObject(16)
+        builder.PrependUint32Slot(1, 6, 0)
         builder.PrependUOffsetTRelativeSlot(8, vector, 0)
         builder.PrependUint8Slot(9, BodyCmdAction.EXTERNAL, 0)
         builder.Finish(builder.EndObject())
         data = bytes(builder.Output())
-        view = SimpleNamespace(_tab=Table(data, struct.unpack_from('<I', data)[0]))
+        view = module('BodyCmd').BodyCmd.GetRootAs(data)
         self.assertEqual(codec.unpack_body_cmd(view), command.joints)
         # The old shared id9 slot now contains the action scalar, not a vector.
         with self.assertRaises(ValueError):
             codec.unpack_body_cmd(view, slot=22)
 
     def test_no_vector_or_wrong_width_is_accepted_by_bulk(self):
-        for count in (0, 30, 32, 42, 44):
+        for count in (0, 65, 128):
             with self.subTest(count=count), self.assertRaises(ValueError):
-                codec.create_body_cmd(flatbuffers.Builder(1), (BodyJointCmd(),) * count)
+                codec.create_body_cmd(flatbuffers.Builder(1), (JointCmd(),) * count)
 
     def test_full_uint32_errors_match_generated_accessors_and_lazy_snapshots(self):
         for code in (0x7fffffff, 0x80000000, 0xffffffff):
             with self.subTest(error_code=code):
                 data, view = make_state(error_codes=(code,) * 31)
-                expected = tuple(view.Joints(i).ErrorCode() for i in range(31))
+                expected = tuple(view.MotorJoints(i).ErrorCode() for i in range(31))
                 self.assertEqual(expected, (code,) * 31)
                 snapshot = BodyStateSnapshot(data, module('BodyState').BodyState.GetRootAs, 7, 9)
                 for state in (codec.decode_body_state(view), snapshot.body_state()):
-                    self.assertEqual(tuple(j.error_code for j in state.joints), expected)
+                    self.assertEqual(tuple(j.error_code for j in state.motor_joints), expected)
 
     def test_state_matches_every_real_accessor_and_keeps_invalid_roll_and_clocks(self):
         data, view = make_state()
         state = codec.decode_body_state(view)
-        self.assertEqual(len(state.joints), 31)
+        self.assertEqual(len(state.motor_joints), 31)
         self.assertEqual(state.ts_state_real_us, 1_234_567)
         self.assertEqual(state.ts_state_pub_us, 1_234_890)
-        for i, joint in enumerate(state.joints):
-            generated = view.Joints(i)
+        for i, joint in enumerate(state.motor_joints):
+            generated = view.MotorJoints(i)
             for field in dataclasses.fields(joint):
                 value = getattr(joint, field.name)
                 expected = getattr(generated, codec._getter(field.name))()
                 if isinstance(value, float) and math.isnan(value): self.assertTrue(math.isnan(expected))
                 else: self.assertEqual(value, expected)
-        self.assertEqual(state.joints[14].error_code, 0)  # Installation comes from BodyInfo.
-        self.assertEqual(state.joints[0].error_code, 0)
-        self.assertEqual(state.joints[30].error_code, 0xfffffff9)
-        self.assertEqual([state.joints[i].error_code for i in (1,2,3,14,15)],
+        self.assertEqual(state.motor_joints[14].error_code, 0)  # Installation comes from BodyInfo.
+        self.assertEqual(state.motor_joints[0].error_code, 0)
+        self.assertEqual(state.motor_joints[30].error_code, 0xfffffff9)
+        self.assertEqual([state.motor_joints[i].error_code for i in (1,2,3,14,15)],
                          [3,8,255,0,0])  # Real fault, timeout, unknown, absent, MOCK.
-        self.assertEqual(state.joints[0].tau_est, -.75)
+        self.assertEqual(state.motor_joints[0].tau_est, -.75)
         self.assertEqual((state.applied_session_id, state.applied_sequence, state.ts_first_output_us), (0,0,0))
         self.assertEqual([s.location for s in state.imu_states],
                          [BodyImuLocation.HEAD, BodyImuLocation.TRUNK, BodyImuLocation.HIP])
-        self.assertEqual(state.imu_states[1].state.rpy, (-1., 2., 3.))
+        self.assertEqual(state.imu_states[1].rpy, (-1., 2., 3.))
         sample = state.imu_states[1]
         self.assertEqual((sample.ts_sampled_us, sample.ts_acquired_hw_us,
                           sample.ts_ingested_us, sample.ts_assembled_us), (101, 102, 103, 104))
@@ -252,7 +249,7 @@ class BodyCodecTest(unittest.TestCase):
     def test_v1_is_rejected_before_any_fixed_stride_or_imu_decode(self):
         from types import SimpleNamespace
         # Only protocol_version is safe to read from the incompatible v1 frame.
-        for version in (0, 1, 2, 4, 0xffffffff):
+        for version in (0, 1, 2, 3, 0xffffffff):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, 'protocol_version'):
                 builder = flatbuffers.Builder(1)
                 m = module('BodyState')
@@ -262,35 +259,33 @@ class BodyCodecTest(unittest.TestCase):
                 codec.decode_body_state(m.BodyState.GetRootAs(builder.Output()))
 
     def test_joint_error_enum_and_removed_dto_fields_follow_public_bindings(self):
-        from locomotion_aorta import JointError, BodyJointState, BodyImuSample
+        from locomotion_aorta import JointError, MotorJointState, BodyImuState
         expected = {'NONE': 0, 'OVER_VOLTAGE': 1, 'UNDER_VOLTAGE': 2, 'OVER_CURRENT': 3, 'OVER_TEMPERATURE': 4, 'OVERLOAD': 5, 'ENCODER_FAULT': 6, 'DRIVER_FAULT': 7, 'TIMEOUT': 8, 'ENABLE_REJECTED': 9, 'OVERLOAD_WARNING': 10, 'OVER_TEMP_WARNING': 11, 'JOINT_LIMIT_EXCEEDED': 12, 'STALL': 13, 'ENCODER_NOT_CALIBRATED': 14, 'CONTROL_FAULT': 15, 'MOTOR_PHASE_FAULT': 16, 'SENSOR_FAULT': 17, 'INVALID_PARAM': 30, 'UNKNOWN': 255}
         self.assertEqual({name: getattr(JointError, name) for name in expected}, expected)
         self.assertEqual({name for name in vars(JointError) if name.isupper()}, set(expected))
-        self.assertEqual([f.name for f in dataclasses.fields(BodyJointState)],
-                         ['ts_acquired_hw_us', 'ts_ingested_us',
-                          'ts_assembled_us', 'q', 'dq', 'tau_est', 'error_code'])
-        for cls in (BodyJointState, BodyImuSample):
+        self.assertEqual([f.name for f in dataclasses.fields(MotorJointState)],
+                         ['dt_acquired_hw_us', 'dt_ingested_us', 'dt_assembled_us',
+                          'q', 'dq', 'tau_est', 'error_code', 'temperature_deg_c',
+                          'mos_temperature_deg_c', 'voltage_10mv', 'sample_status'])
+        for cls in (MotorJointState, BodyImuState):
             names = {f.name for f in dataclasses.fields(cls)}
-            self.assertFalse(names & {'populated', 'is_mock', 'valid_fields', 'ddq', 'temperature_deg_c', 'lost'})
-        self.assertFalse(hasattr(BodyJointState(), 'body_index'))
-        self.assertFalse(hasattr(BodyJointState(), 'status'))
-        self.assertFalse(hasattr(BodyImuSample(0, None, 0), 'device_timestamp_ms'))
-        self.assertFalse(hasattr(BodyImuSample(0, None, 0), 'host_timestamp_us'))
-        # Preserve unknown numeric errors; do not add an enum-range gate.
-        sample = BodyJointState(error_code=123)
-        self.assertEqual(sample.error_code, 123)
+            self.assertFalse(names & {'populated', 'is_mock', 'ddq', 'lost', 'state'})
+        self.assertEqual(MotorJointState(error_code=123).error_code, 123)
 
     def test_truncated_vector_payload_is_rejected(self):
         data, view = make_state()
-        pos = view.Joints(0)._tab.Pos
-        for missing in (1, 20, 40, 1240):
-            short = data[:pos + 1240 - missing]
+        pos = view.MotorJoints(0)._tab.Pos
+        nbytes = view.MotorJointsLength() * codec._MOTOR_STATE.size
+        for missing in (1, 20, 40, nbytes):
+            short = data[:pos + nbytes - missing]
             with self.subTest(missing=missing), self.assertRaises((ValueError, struct.error)):
-                codec.unpack_body_joints(module('BodyState').BodyState.GetRootAs(short))
+                codec._body_joint_vectors(module('BodyState').BodyState.GetRootAs(short))
 
     def test_actual_generated_layout_and_table_slots_guard_bulk_assumptions(self):
-        self.assertEqual(module('BodyJointCmd').BodyJointCmd.SizeOf(), codec._MOTOR.size)
-        self.assertEqual(module('BodyJointState').BodyJointState.SizeOf(), codec._JOINT_STATE.size)
+        self.assertEqual(module('JointCmd').JointCmd.SizeOf(), codec._JOINT_CMD.size)
+        self.assertEqual(module('MotorJointState').MotorJointState.SizeOf(), codec._MOTOR_STATE.size)
+        self.assertEqual(module('VirtualJointState').VirtualJointState.SizeOf(), codec._VIRTUAL_STATE.size)
+        self.assertEqual(module('BodyImuState').BodyImuState.SizeOf(), codec._IMU_STATE.size)
         class Probe:
             Pos = 0
             Bytes = bytes(2048)
@@ -298,13 +293,13 @@ class BodyCodecTest(unittest.TestCase):
             def Offset(self, slot): self.positions.append(slot); return 0
             def Get(self, flags, pos): self.positions.append(int(pos)); return 0
         for name, getters, expected in (
-            ('BodyJointState', [codec._getter(f.name) for f in dataclasses.fields(codec.BodyJointState)],
-             [0,8,16,24,28,32,36]),
-            ('BodyJointCmd', ['Q','Dq','Tau','Kp','Kd'], [0,4,8,12,16]),
-            ('BodyState', ['JointsLength'], [22]),
-            ('BodyImuSample', ['TsSampledUs', 'TsIngestedUs'], [4,8]),
-            ('BodyState', ['AppliedSessionId', 'AppliedSequence', 'TsFirstOutputUs'], [24,26,28]),
-            ('BodyState', ['RuntimeId', 'TsControlUs', 'AppliedKeyValid', 'AssociationSourceType'], [30,32,34,36]),
+            ('MotorJointState', [codec._getter(f.name) for f in dataclasses.fields(codec.MotorJointState)],
+             [0,4,8,12,16,20,24,28,30,32,34]),
+            ('JointCmd', ['Q','Dq','Tau','Kp','Kd'], [0,4,8,12,16]),
+            ('BodyState', ['ImuStatesLength', 'MotorJointsLength', 'VirtualJointsLength'], [16,18,32]),
+            ('BodyImuState', ['TsSampledUs', 'TsIngestedUs'], [0,16]),
+            ('BodyState', ['AppliedSessionId', 'AppliedSequence', 'TsFirstOutputUs'], [20,22,24]),
+            ('BodyState', ['RuntimeId', 'TsHwBaseUs', 'AppliedPolicyId', 'VirtualJointValidMask'], [26,28,30,34]),
             ('BodyCmd', ['JointsLength','Action','RootQuat'], [20,22,24]),
         ):
             with self.subTest(table=name, getters=getters):
@@ -359,7 +354,7 @@ class BodyCodecTest(unittest.TestCase):
             with self.subTest(nested_tables=nested):
                 left_info = self._synthetic_endpoint_info(side=1, runtime=11) if nested else None
                 right_info = self._synthetic_endpoint_info(side=2, runtime=11) if nested else None
-                info = module('RobotInfo').RobotInfoT(protocolVersion=2, tsInfoUs=1234, endEffectors=[
+                info = module('RobotInfo').RobotInfoT(protocolVersion=3, tsInfoUs=1234, endEffectors=[
                     module('EndEffectorCapability').EndEffectorCapabilityT(
                         side=1, isMock=nested, info=left_info,
                         ready=False, status=ServiceStatus.UNAVAILABLE, reason='left pending'),
@@ -444,7 +439,7 @@ class BodyCodecTest(unittest.TestCase):
         for name, value in vectors.items():
             parts = name.split('_')
             setattr(obj, parts[0] + ''.join(p.capitalize() for p in parts[1:]), list(value))
-        info = module('RobotInfo').RobotInfoT(protocolVersion=2, tsInfoUs=1234, endEffectors=[
+        info = module('RobotInfo').RobotInfoT(protocolVersion=3, tsInfoUs=1234, endEffectors=[
             module('EndEffectorCapability').EndEffectorCapabilityT(
                 side=1, isMock=False, info=obj, ready=True,
                 status=ServiceStatus.SUCCESS, reason='unified fidelity'),
@@ -486,16 +481,9 @@ class BodyCodecTest(unittest.TestCase):
         # The actual final public object API packs regular tables/vector structs.
         from aorta.services.humanoid_locomotion.GetRobotInfoResponse import GetRobotInfoResponseT, GetRobotInfoResponse
         from lowlevel.RobotInfo import RobotInfoT
-        from lowlevel.BodyInfo import BodyInfoT
-        from lowlevel.BodyJointCapability import BodyJointCapabilityT
-        from lowlevel.BodyMotorIdentity import BodyMotorIdentityT
         from lowlevel.ee.EndEffectorCapability import EndEffectorCapabilityT
-        body = BodyInfoT(rosterVersion=8, slotCount=31, jointNames=['j'+str(i) for i in range(31)],
-                         joints=[BodyJointCapabilityT(bodyIndex=i, slotRole=BodySlotRole.ACTIVE,
-                                                      isMock=i == 14, supportedFields=31 if i != 14 else 0,
-                                                      validLimits=1 if i != 14 else 0, qMin=-.5, qMax=1.5) for i in range(31)],
-                         motorIdentities=[BodyMotorIdentityT(bus='can5', nodeId=i+1, present=i != 14) for i in range(31)])
-        info = RobotInfoT(protocolVersion=2, tsInfoUs=1234, body=body, endEffectors=[
+        body = wire_body_info()
+        info = RobotInfoT(protocolVersion=3, tsInfoUs=1234, body=body, endEffectors=[
             EndEffectorCapabilityT(side=1, isMock=True, ready=False,
                                    status=ServiceStatus.UNAVAILABLE, reason='no endpoint'),
             EndEffectorCapabilityT(side=2, isMock=False, ready=False,
@@ -504,9 +492,12 @@ class BodyCodecTest(unittest.TestCase):
         b = flatbuffers.Builder(1); b.Finish(reply.Pack(b))
         result = codec.decode_robot_info_response(GetRobotInfoResponse.GetRootAs(b.Output()))
         self.assertEqual(result.status, ServiceStatus.PARTIAL_SUCCESS)
-        self.assertEqual(result.info.body.joint_names, tuple('j'+str(i) for i in range(31)))
-        self.assertEqual(result.info.body.joints[0].q_max, 1.5)
-        self.assertFalse(result.info.body.motor_identities[14].present)
+        self.assertEqual(result.info.body.virtual_joint_names, tuple('j'+str(i) for i in range(31)))
+        self.assertEqual(result.info.body.virtual_joints[0].limits.q_max, 1.5)
+        self.assertEqual(len(result.info.body.motor_joints), 30)
+        self.assertTrue(result.info.body.virtual_joints[14].is_mock)
+        self.assertEqual(result.info.body.parallel_mechanisms[0].motor_indices, (4, 5))
+        self.assertEqual(result.info.body.policies, ("", "EXTERNAL"))
         self.assertEqual(result.info.end_effectors[0].reason, 'no endpoint')
         self.assertIsNone(result.info.end_effectors[0].info)
         failed = result.info.end_effectors[1]
@@ -525,7 +516,7 @@ class BodyCodecTest(unittest.TestCase):
         self.assertEqual([f.name for f in dataclasses.fields(codec.EndEffectorCapability)],
                          ['side', 'is_mock', 'info', 'ready', 'status', 'reason'])
         left_info = self._synthetic_endpoint_info(side=1, runtime=11, n=1, mock=False)
-        info = RobotInfoT(protocolVersion=2, tsInfoUs=1234, endEffectors=[
+        info = RobotInfoT(protocolVersion=3, tsInfoUs=1234, endEffectors=[
             EndEffectorCapabilityT(side=1, isMock=False, info=left_info,
                                   ready=True, status=ServiceStatus.SUCCESS,
                                   reason='available'),
@@ -561,7 +552,7 @@ class BodyCodecTest(unittest.TestCase):
         from aorta.services.humanoid_locomotion.GetRobotInfoResponse import GetRobotInfoResponseT, GetRobotInfoResponse
         from lowlevel.RobotInfo import RobotInfoT
         from lowlevel.ee.EndEffectorCapability import EndEffectorCapabilityT
-        def reply_for(info_version=2, endpoint_is_mock=True, info_mock=True,
+        def reply_for(info_version=3, endpoint_is_mock=True, info_mock=True,
                       outer_runtime=11, inner_runtime=11, n=1, side=1, bad_shape=False):
             obj = self._synthetic_endpoint_info(side=side, runtime=inner_runtime, n=n, mock=info_mock) \
                 if info_mock is not None else None
@@ -578,7 +569,7 @@ class BodyCodecTest(unittest.TestCase):
             b = flatbuffers.Builder(1); b.Finish(reply.Pack(b))
             return GetRobotInfoResponse.GetRootAs(b.Output())
         cases = (({'info_version': 1}, 'RobotInfo protocol_version'),
-                 ({'info_version': 3}, 'RobotInfo protocol_version'),
+                 ({'info_version': 2}, 'RobotInfo protocol_version'),
                  ({'endpoint_is_mock': False, 'info_mock': True}, 'is_mock conflicts'),
                  ({'endpoint_is_mock': True, 'info_mock': False}, 'is_mock conflicts'),
                  ({'inner_runtime': 99}, 'runtime_id differs'),
@@ -600,20 +591,15 @@ class BodyCodecTest(unittest.TestCase):
         b.Finish(reply.Pack(b))
         no_info = codec.decode_robot_info_response(GetRobotInfoResponse.GetRootAs(b.Output()))
         self.assertIsNone(no_info.info)
-        from lowlevel.BodyInfo import BodyInfoT
-        from lowlevel.BodyJointCapability import BodyJointCapabilityT
-        from lowlevel.BodyMotorIdentity import BodyMotorIdentityT
-        body = BodyInfoT(slotCount=31, jointNames=['j'+str(i) for i in range(31)],
-                         joints=[BodyJointCapabilityT(bodyIndex=i) for i in range(31)],
-                         motorIdentities=[BodyMotorIdentityT() for _ in range(31)])
-        info = RobotInfoT(protocolVersion=2, body=body, endEffectors=[
+        body = wire_body_info()
+        info = RobotInfoT(protocolVersion=3, body=body, endEffectors=[
             EndEffectorCapabilityT(side=side, isMock=True, ready=False,
                                    status=ServiceStatus.UNAVAILABLE, reason='no endpoint')
             for side in (1, 2)])
         b = flatbuffers.Builder(1)
         b.Finish(GetRobotInfoResponseT(status=ServiceStatus.SUCCESS, runtimeId=11, info=info).Pack(b))
         body_only = codec.decode_robot_info_response(GetRobotInfoResponse.GetRootAs(b.Output()))
-        self.assertEqual(body_only.info.body.slot_count, 31)
+        self.assertEqual(len(body_only.info.body.virtual_joints), 31)
         self.assertTrue(all(slot.info is None and not slot.ready for slot in body_only.info.end_effectors))
         b = flatbuffers.Builder(1)
         b.Finish(GetRobotInfoResponseT(status=ServiceStatus.UNAVAILABLE, runtimeId=0,
@@ -621,7 +607,7 @@ class BodyCodecTest(unittest.TestCase):
         unbound = codec.decode_robot_info_response(GetRobotInfoResponse.GetRootAs(b.Output()))
         self.assertEqual((unbound.runtime_id, unbound.status, unbound.error_message),
                          (0, ServiceStatus.UNAVAILABLE, 'startup failed'))
-        self.assertEqual(unbound.info.body.slot_count, 31)
+        self.assertEqual(len(unbound.info.body.virtual_joints), 31)
 
     def test_applied_correlation_keeps_zero_defaults_and_full_uint64_keys(self):
         m = module('BodyState')
@@ -635,31 +621,28 @@ class BodyCodecTest(unittest.TestCase):
                              (session, sequence, stamp))
             self.assertFalse(hasattr(state, 'applied_cmd'))
 
-    def test_state3_association_preserves_all_sources_zero_keys_and_full_width_ref(self):
-        from locomotion_aorta.body_types import BODY_CMD_PROTOCOL_VERSION, BODY_STATE_PROTOCOL_VERSION
-        self.assertEqual((BODY_CMD_PROTOCOL_VERSION, BODY_STATE_PROTOCOL_VERSION), (3, 3))
+    def test_state4_association_preserves_full_width_fields(self):
         m = module('BodyState')
-        for source in (0, 1, 2, 3, 4, 5, 6, 255):
-            for key, valid in (((0, 0), True), ((2**64-1, 2**63+3), True), ((99, 101), False)):
-                with self.subTest(source=source, key=key, valid=valid):
-                    obj = m.BodyStateT.InitFromObj(make_state()[1])
-                    obj.stateId = 2**64-2
-                    obj.runtimeId = 2**64-1
-                    obj.tsControlUs, obj.appliedKeyValid, obj.associationSourceType = 2**64-3, valid, source
-                    obj.appliedSessionId, obj.appliedSequence, obj.tsFirstOutputUs = *key, 0
-                    builder = flatbuffers.Builder(1)
-                    builder.Finish(obj.Pack(builder))
-                    state = codec.decode_body_state(m.BodyState.GetRootAs(builder.Output()))
-                    self.assertEqual(state.runtime_id, 2**64-1)
-                    self.assertEqual((state.ts_control_us, state.applied_key_valid, state.association_source_type),
-                                     (2**64-3, valid, source))
-                    self.assertEqual((state.applied_session_id, state.applied_sequence, state.ts_first_output_us),
-                                     (*key, 0))
-                    self.assertEqual(state.state_id, 2**64-2)
-        state = codec.decode_body_state(make_state()[1])
-        # Ordinary positives carry the fixture's explicit nonzero runtime.
-        self.assertEqual(state.runtime_id, BODY_RUNTIME_ID)
-        self.assertEqual((state.ts_control_us, state.applied_key_valid, state.association_source_type), (0, False, 0))
+        obj = m.BodyStateT.InitFromObj(make_state()[1])
+        obj.stateId = 2**64-2
+        obj.runtimeId = 2**64-1
+        obj.tsHwBaseUs, obj.appliedPolicyId = 2**64-3, 65535
+        obj.appliedInputStateId, obj.appliedInputStateTsUs = 2**64-4, 2**64-5
+        obj.appliedPolicyStageDtUs, obj.appliedInferDurationUs = -719, 2**32-1
+        obj.appliedSessionId, obj.appliedSequence = 2**64-6, 2**63+3
+        builder = flatbuffers.Builder(1)
+        builder.Finish(obj.Pack(builder))
+        state = codec.decode_body_state(m.BodyState.GetRootAs(builder.Output()))
+        self.assertEqual((state.runtime_id, state.state_id, state.ts_hw_base_us),
+                         (2**64-1, 2**64-2, 2**64-3))
+        self.assertEqual((state.applied_policy_id, state.applied_input_state_id,
+                          state.applied_input_state_ts_us), (65535, 2**64-4, 2**64-5))
+        self.assertEqual((state.applied_policy_stage_dt_us, state.applied_infer_duration_us),
+                         (-719, 2**32-1))
+        self.assertEqual((state.applied_session_id, state.applied_sequence), (2**64-6, 2**63+3))
+        fresh = codec.decode_body_state(make_state()[1])
+        self.assertEqual(fresh.applied_policy_id, 0)
+        self.assertEqual(fresh.applied_policy_stage_dt_us, -(1 << 31))
 
     def test_default_state_decoder_propagates_native_failure_without_fallback(self):
         from unittest.mock import patch
@@ -673,16 +656,14 @@ class BodyCodecTest(unittest.TestCase):
                     codec.decode_body_state(make_state()[1])
                 self.assertIs(raised.exception, failure)
 
-    def test_state3_missing_runtime_field_is_zero_and_rejected(self):
+    def test_state4_missing_runtime_field_is_zero_and_rejected(self):
         # Missing runtime id is a real negative: the scalar decodes to 0 and
         # both decoders reject it; the ordinary positive above uses a nonzero R.
         builder = flatbuffers.Builder(1)
         m = module('BodyState')
-        joints = _minimal_joints_vector(builder)
         m.BodyStateStart(builder)
-        m.BodyStateAddProtocolVersion(builder, 3)
+        m.BodyStateAddProtocolVersion(builder, 4)
         m.BodyStateAddStateId(builder, 7)
-        m.BodyStateAddJoints(builder, joints)
         builder.Finish(m.BodyStateEnd(builder))
         payload = bytes(builder.Output())
         with self.assertRaisesRegex(ValueError, 'nonzero runtime_id'):
@@ -691,7 +672,7 @@ class BodyCodecTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'nonzero runtime_id'):
             decode_body_state_native(payload)
 
-    def test_state3_rejects_present_zero_runtime(self):
+    def test_state4_rejects_present_zero_runtime(self):
         obj = module('BodyState').BodyStateT.InitFromObj(make_state()[1])
         obj.runtimeId = 0
         builder = flatbuffers.Builder(1)
@@ -701,15 +682,15 @@ class BodyCodecTest(unittest.TestCase):
 
     def test_decoder_preserves_real_error_even_with_nonfinite_feedback(self):
         obj = module('BodyState').BodyStateT.InitFromObj(make_state()[1])
-        obj.joints[1].q = math.nan
-        obj.joints[1].errorCode = 3  # Real over-current takes priority at the producer.
-        obj.joints[2].tsIngestedUs = 0
-        obj.joints[2].errorCode = 8
+        obj.motorJoints[1].q = math.nan
+        obj.motorJoints[1].errorCode = 3  # Real over-current takes priority at the producer.
+        obj.motorJoints[2].dtIngestedUs = -(1 << 31)
+        obj.motorJoints[2].errorCode = 8
         builder = flatbuffers.Builder(1)
         builder.Finish(obj.Pack(builder))
         state = codec.decode_body_state(module('BodyState').BodyState.GetRootAs(builder.Output()))
-        self.assertTrue(math.isnan(state.joints[1].q))
-        self.assertEqual((state.joints[1].error_code, state.joints[2].error_code), (3,8))
+        self.assertTrue(math.isnan(state.motor_joints[1].q))
+        self.assertEqual((state.motor_joints[1].error_code, state.motor_joints[2].error_code), (3,8))
 
     def test_state_id_is_copied_to_command_without_uint64_truncation(self):
         for state_id in (2**32+7, 2**63+9, 2**64-1):
@@ -794,34 +775,34 @@ class BodyCodecTest(unittest.TestCase):
         root = view._tab.Pos
         vtable = root - struct.unpack_from('<i', original, root)[0]
         cases = ((vtable, 3), (vtable + 2, 4),
-                 (vtable + codec._STATE_JOINTS_SLOT, 1),
-                 (vtable + codec._STATE_JOINTS_SLOT, 65535))
+                 (vtable + codec._STATE_MOTOR_JOINTS_SLOT, 1),
+                 (vtable + codec._STATE_MOTOR_JOINTS_SLOT, 65535))
         for at, value in cases:
             data = bytearray(original); struct.pack_into('<H',data,at,value)
             with self.subTest(at=at,value=value), self.assertRaises((ValueError,struct.error)):
-                codec.unpack_body_joints(module('BodyState').BodyState.GetRootAs(data))
+                codec._body_joint_vectors(module('BodyState').BodyState.GetRootAs(data))
         broken = bytearray(original);struct.pack_into('<i',broken,root,2**30)
         with self.assertRaises(ValueError):
-            codec.unpack_body_joints(module('BodyState').BodyState.GetRootAs(broken))
+            codec._body_joint_vectors(module('BodyState').BodyState.GetRootAs(broken))
 
     def test_corrupt_vector_length_offset_and_alignment_are_rejected(self):
         original, view = make_state()
-        field = view._tab.Pos + view._tab.Offset(codec._STATE_JOINTS_SLOT)
+        field = view._tab.Pos + view._tab.Offset(codec._STATE_MOTOR_JOINTS_SLOT)
         vector = field + struct.unpack_from('<I', original, field)[0]
-        for count in (0, 30, 32, 42, 44, 0xffffffff):
+        for count in (0, 65, 0xffffffff):
             data = bytearray(original); struct.pack_into('<I', data, vector, count)
             with self.subTest(count=count), self.assertRaises(ValueError):
-                codec.unpack_body_joints(module('BodyState').BodyState.GetRootAs(data))
+                codec._body_joint_vectors(module('BodyState').BodyState.GetRootAs(data))
         for offset in (0, 1, 0xffffffff):
             data = bytearray(original); struct.pack_into('<I', data, field, offset)
             with self.subTest(offset=offset), self.assertRaises(ValueError):
-                codec.unpack_body_joints(module('BodyState').BodyState.GetRootAs(data))
+                codec._body_joint_vectors(module('BodyState').BodyState.GetRootAs(data))
 
 class RobotInfoRuntimeR3Test(unittest.TestCase):
     def test_partial_info_reply_decodes_same_response_runtime(self):
         from aorta.services.humanoid_locomotion.GetRobotInfoResponse import GetRobotInfoResponseT, GetRobotInfoResponse
 
-        info = module('RobotInfo').RobotInfoT(protocolVersion=2, tsInfoUs=987, endEffectors=[
+        info = module('RobotInfo').RobotInfoT(protocolVersion=3, tsInfoUs=987, endEffectors=[
             module('EndEffectorCapability').EndEffectorCapabilityT(
                 side=side, isMock=True, ready=False, status=ServiceStatus.UNAVAILABLE,
                 reason='no endpoint') for side in (1, 2)])
@@ -840,29 +821,17 @@ class RobotInfoRuntimeR3Test(unittest.TestCase):
         from aorta.services.humanoid_locomotion.GetRobotInfoResponse import (
             GetRobotInfoResponse, GetRobotInfoResponseT,
         )
-        from lowlevel.BodyInfo import BodyInfoT
-        from lowlevel.BodyJointCapability import BodyJointCapabilityT
-        from lowlevel.BodyMotorIdentity import BodyMotorIdentityT
         from lowlevel.RobotInfo import RobotInfoT
         from lowlevel.ee.EndEffectorCapability import EndEffectorCapabilityT
 
         high_bit_fp = (1 << 63) + 17
         max_uint64 = (1 << 64) - 1
-        bsample_roster_version = 2
-        robot_info_protocol_version = 2
+        robot_info_protocol_version = 3
         test_ts_info_us = 1234
         endpoint_sides = (1, 2)
-        slot_count = codec.BODY_SLOTS
 
         def decode_with_fp(fingerprint):
-            body = BodyInfoT(
-                rosterVersion=bsample_roster_version,
-                slotCount=slot_count,
-                jointNames=['j' + str(i) for i in range(slot_count)],
-                joints=[BodyJointCapabilityT(bodyIndex=i) for i in range(slot_count)],
-                motorIdentities=[BodyMotorIdentityT() for _ in range(slot_count)],
-                layoutFingerprint=fingerprint,
-            )
+            body = wire_body_info(fingerprint)
             info = RobotInfoT(
                 protocolVersion=robot_info_protocol_version,
                 tsInfoUs=test_ts_info_us,

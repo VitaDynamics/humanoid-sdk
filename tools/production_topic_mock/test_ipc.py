@@ -9,20 +9,20 @@ import unittest
 
 
 def client():
-    from locomotion_aorta import (BodyCmd, BodyJointCmd, PullController,
+    from locomotion_aorta import (BodyCmd, JointCmd, PullController,
                                   PullStateSource, ServiceStatus)
     group = os.environ['AORTA_GROUP']
     with PullController(group=group) as controller:
         source = PullStateSource(group=group)
         try:
             info = controller.get_robot_info(5)
-            if info.info is None or info.info.body.slot_count != 31:
+            if info.info is None or len(info.info.body.virtual_joints) != 31:
                 raise AssertionError('31-slot RobotInfo missing')
             for endpoint in info.info.end_effectors:
                 assert endpoint.info is None and not endpoint.ready
                 assert endpoint.status == ServiceStatus.UNAVAILABLE
                 assert endpoint.reason == 'synthetic endpoint not configured'
-            state_roster = info.info.body.joint_names
+            state_roster = info.info.body.virtual_joint_names
             assert len(state_roster) == 31
             source_info = source.get_robot_info(5)
             if source_info.runtime_id != info.runtime_id:
@@ -33,11 +33,11 @@ def client():
                 for _ in range(3):
                     state = source.wait_state(0)
                     sent = controller.publish(BodyCmd(
-                        joints=tuple(BodyJointCmd() if i == 14 else
-                                     BodyJointCmd(q=float(state.q[i]), kp=1, kd=.5)
+                        joints=tuple(JointCmd() if i == 14 else
+                                     JointCmd(q=float(state.q[i]), kp=1, kd=.5)
                                      for i in range(31)),
                         input_state_id=state.state_id,
-                        input_state_ts_real_us=state.ts_state_real_us),
+                        input_state_ts_us=state.ts_state_real_us),
                         target_names=tuple(state_roster[i] for i in range(31) if i != 14),
                         required_fields=0x01 | 0x08 | 0x10)  # q, kp, kd
                     time.sleep(.02)
@@ -60,15 +60,15 @@ def client():
 def ee_client(device):
     from contextlib import ExitStack
     from dataclasses import replace
-    from locomotion_aorta import BodyCmd, BodyJointCmd, PullController
+    from locomotion_aorta import BodyCmd, JointCmd, PullController
     from locomotion_aorta.end_effector import EndEffectorClient
     from locomotion_aorta.controller import InvalidCommandError
     from locomotion_aorta.end_effector_types import ControlMode, EndEffectorTarget, Field, SampleStream, ServiceStatus
     with ExitStack() as stack:
         controller = stack.enter_context(PullController(group=os.environ['AORTA_GROUP']))
         roster = controller.get_robot_info(5)
-        assert roster.info is not None and roster.info.body.slot_count == 31
-        body_roster = roster.info.body.joint_names
+        assert roster.info is not None and len(roster.info.body.virtual_joints) == 31
+        body_roster = roster.info.body.virtual_joint_names
         assert len(body_roster) == 31
         endpoints = [stack.enter_context(EndEffectorClient(side, connection=controller,
             observation_sources=((SampleStream.EE_STATE, number),)))
@@ -86,9 +86,9 @@ def ee_client(device):
             if not device:
                 assert slot.reason == 'synthetic mock endpoint unavailable'
         state = controller.wait_body_state(5)
-        assert state.protocol_version == 3
+        assert state.protocol_version == 4
         assert state.runtime_id == infos[0].runtime_id == infos[1].runtime_id
-        assert not state.applied_key_valid
+        assert not state.applied_policy_id
         if device:
             for endpoint in endpoints:
                 endpoint.wait_output_ready(5)
@@ -97,9 +97,9 @@ def ee_client(device):
             def body_command():
                 latest = controller.wait_body_state(1)
                 return controller.publish(BodyCmd(joints=tuple(
-                    BodyJointCmd() if i == 14 else BodyJointCmd(q=j.q, kp=1, kd=.5)
-                    for i,j in enumerate(latest.joints)), input_state_id=latest.state_id,
-                    input_state_ts_real_us=latest.ts_state_real_us),
+                    JointCmd() if i == 14 else JointCmd(q=j.q, kp=1, kd=.5)
+                    for i,j in enumerate(latest.virtual_joints)), input_state_id=latest.state_id,
+                    input_state_ts_us=latest.ts_state_real_us),
                     target_names=tuple(body_roster[i] for i in range(31) if i != 14),
                     required_fields=0x01 | 0x08 | 0x10)  # q, kp, kd
             first = body_command()
@@ -150,11 +150,11 @@ def ee_client(device):
             deadline = time.monotonic()+2
             while True:
                 state = controller.wait_body_state(1)
-                if state.applied_key_valid and state.applied_sequence == second.sequence: break
+                if state.applied_policy_id and state.applied_sequence == second.sequence: break
                 if time.monotonic() >= deadline: raise AssertionError('BodyState3 association missing')
                 time.sleep(.005)
             assert state.applied_session_id == second.session_id
-            assert state.ts_control_us > 0 and state.association_source_type == 1
+            assert state.applied_input_state_ts_us > 0 and state.applied_policy_id == 1
             assert state.runtime_id == infos[0].runtime_id
             if device:
                 left.set_touch(False, timeout=1.)

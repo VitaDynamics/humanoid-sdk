@@ -27,7 +27,7 @@ Request DecodeRequest(const std::vector<uint8_t>& bytes) {
           static_cast<int>(r->operation()),
           str(r->request_id()),
           str(r->action_name()), r->client_id(), r->control_id(),
-          r->runtime_id(), r->layout_fingerprint()};
+          r->runtime_id(), r->layout_fingerprint(), static_cast<uint8_t>(r->joint_space())};
 }
 }  // namespace production_mock
 #elif defined(PRODUCTION_MOCK_ACK_CODEC)
@@ -37,7 +37,8 @@ namespace production_mock {
 std::vector<uint8_t> EncodeAck(const Ack& r, uint64_t wall_ns,
                                uint64_t publication_id) {
   locomotion_sdk::ControlAckT ack;
-  ack.protocol_version = 4;
+  ack.protocol_version = kControlVersion;
+  ack.joint_space = static_cast<decltype(ack.joint_space)>(r.joint_space);
   ack.operation = static_cast<decltype(ack.operation)>(r.operation);
   ack.request_id = r.request_id;
   ack.client_id = r.client_id;
@@ -58,7 +59,8 @@ namespace production_mock {
 std::vector<uint8_t> EncodeStatus(const Status& s, uint64_t now_ns,
                                   uint64_t wall_ns, uint64_t publication_id) {
   locomotion_sdk::ControlStatusT status;
-  status.protocol_version = 4;
+  status.protocol_version = kControlVersion;
+  status.active_joint_space = static_cast<decltype(status.active_joint_space)>(s.joint_space);
   status.status_seq = s.status_seq;
   status.current_action =
       (s.phase == 4 || s.phase == 5) ? "EXTERNAL" : "PASSIVE";
@@ -127,27 +129,32 @@ std::vector<uint8_t> EncodeInfo(uint64_t runtime,
       "neck_pitch_joint",
       "neck_yaw_joint"};
   lowlevel::RobotInfoT info;
-  info.protocol_version = 1;
+  info.protocol_version = 3;
   info.body = std::make_unique<lowlevel::BodyInfoT>();
-  info.body->slot_count = kSlots;
-  info.body->roster_version = 1;
+  info.body->layout_fingerprint = kMockLayoutFingerprint;
+  info.body->supported_joint_spaces = kVirtualSpace | kMotorSpace;
+  info.body->policies = {"", "EXTERNAL"};
   for (size_t j = 0; j < kSlots; ++j) {
-    const bool present = j != 14;
-    info.body->joint_names.push_back(names[j]);
-    // is_mock marks the uninstalled slot; it never flips on faults. present
-    // stays the private topology bit.
-    info.body->joints.emplace_back(j, lowlevel::BodySlotRole_ACTIVE, !present,
-                                   present ? 31 : 0, present ? 31 : 0,
-                                   kJointLimits.q_min, kJointLimits.q_max,
-                                   kJointLimits.dq_min, kJointLimits.dq_max,
-                                   kJointLimits.tau_min, kJointLimits.tau_max,
-                                   kJointLimits.kp_min, kJointLimits.kp_max,
-                                   kJointLimits.kd_min, kJointLimits.kd_max);
-    auto identity = std::make_unique<lowlevel::BodyMotorIdentityT>();
-    identity->bus = "SYNTHETIC_NO_CAN";
-    identity->node_id = j + 1;
-    identity->present = present;
-    info.body->motor_identities.push_back(std::move(identity));
+    const bool present = j != kUninstalledSlot;
+    auto joint = std::make_unique<lowlevel::VirtualJointInfoT>();
+    joint->index = j;
+    joint->name = names[j];
+    joint->is_mock = !present;
+    const auto fields = present ? kJointFields : 0;
+    const lowlevel::JointLimitsSpec limits(
+        fields, fields, kJointLimits.q_min, kJointLimits.q_max, kJointLimits.dq_min,
+        kJointLimits.dq_max, kJointLimits.tau_min, kJointLimits.tau_max,
+        kJointLimits.kp_min, kJointLimits.kp_max, kJointLimits.kd_min, kJointLimits.kd_max);
+    joint->limits = std::make_unique<lowlevel::JointLimitsSpec>(limits);
+    info.body->virtual_joints.push_back(std::move(joint));
+    if (!present) continue;
+    auto motor = std::make_unique<lowlevel::MotorJointInfoT>();
+    motor->index = info.body->motor_joints.size();
+    motor->name = names[j];
+    motor->bus = "SYNTHETIC_NO_CAN";
+    motor->node_id = j + 1;
+    motor->limits = std::make_unique<lowlevel::JointLimitsSpec>(limits);
+    info.body->motor_joints.push_back(std::move(motor));
   }
   const std::vector<uint8_t>* ee_info_bytes[2] = {&left_info, &right_info};
   for (int side = 1; side <= 2; ++side) {
@@ -185,8 +192,7 @@ std::vector<uint8_t> EncodeInfo(uint64_t runtime,
   }
   aorta::services::humanoid_locomotion::GetRobotInfoResponseT reply;
   reply.status = aorta::services::common::ServiceStatus_SUCCESS;
-  reply.runtime_id = runtime;  // same startup R; RobotInfo2 below
-  info.protocol_version = 2;
+  reply.runtime_id = runtime;
   reply.info = std::make_unique<lowlevel::RobotInfoT>(std::move(info));
   return detail::Pack<aorta::services::humanoid_locomotion::GetRobotInfoResponse>(reply);
 }
@@ -218,7 +224,8 @@ Ack Protocol::Reply(const Request& r, int error,
                     const std::string& reason) const {
   return {r.request_id, reason, r.operation, error, error == 0,
           error ? r.client_id : status_.client_id,
-          error ? r.control_id : status_.control_id, runtime_id_};
+          error ? r.control_id : status_.control_id, runtime_id_,
+          error ? r.joint_space : status_.joint_space};
 }
 void Protocol::Clear() {
   const auto seq = status_.status_seq + 1;
@@ -236,8 +243,9 @@ void Protocol::InvalidateApplied() {
   // Hold the last synthetic positions, while invalidating evidence of a
   // current command. Cancelling does not teleport the simulated joints.
   output_.session = output_.sequence = output_.first_output_us = 0;
-  output_.applied_key_valid = false;
-  output_.association_source_type = 0;
+  output_.applied_policy_id = 0;
+  output_.applied_input_state_id = output_.applied_input_state_ts_us = 0;
+  output_.applied_infer_duration_us = 0;
 }
 void Protocol::Watchdog(uint64_t now) {
   if (status_.phase == 2 && now - prepared_ns_ >= prepare_timeout_ns_) Clear();
@@ -251,7 +259,7 @@ void Protocol::Watchdog(uint64_t now) {
 }
 Ack Protocol::RequestControl(const Request& r, uint64_t now) {
   Watchdog(now);
-  if (r.version != 4) return Reply(r, 1001, "unsupported request version");
+  if (r.version != kControlVersion) return Reply(r, 1001, "unsupported request version");
   if (r.runtime != runtime_id_) return Reply(r, 1005, "runtime mismatch");
   if (r.request_id.empty() || !r.client_id ||
       r.request_id.size() > 256 ||
@@ -265,6 +273,10 @@ Ack Protocol::RequestControl(const Request& r, uint64_t now) {
     return Reply(r, kControlErrorLayoutMismatch,
                  "body layout fingerprint missing or different from startup");
   }
+  if (r.operation == 1 && r.joint_space != kVirtualSpace && r.joint_space != kMotorSpace)
+    return Reply(r, kControlErrorUnsupportedJointSpace, "unsupported joint space");
+  if (r.operation != kControlOpCancel && status_.client_id && r.joint_space != status_.joint_space)
+    return Reply(r, kControlErrorUnsupportedJointSpace, "joint space differs from prepared session");
   if (r.operation == reject_operation_)
     return Reply(r, 1003, "scripted rejection");
   if (r.operation == 1) {
@@ -281,6 +293,7 @@ Ack Protocol::RequestControl(const Request& r, uint64_t now) {
     status_.client_id = r.client_id;
     status_.control_id = ++generation_;
     status_.phase = 2;
+    status_.joint_space = r.joint_space;
     ++status_.status_seq;
     prepared_ns_ = now;
     return Reply(r, 0, "armed; no automatic running lease expiry");
@@ -315,9 +328,11 @@ bool Protocol::Accept(const Command& cmd, uint64_t now) {
                cmd.control_id == status_.control_id &&
                cmd.session == status_.generation &&
                cmd.sequence > status_.accepted_sequence && cmd.sequence &&
-               cmd.input_state_real_us;
+               cmd.input_state_ts_us && cmd.version == kBodyCmdVersion &&
+               cmd.layout_fingerprint == expected_layout_fingerprint_ &&
+               cmd.joint_space == status_.joint_space;
   for (size_t j = 0; j < kSlots && valid; ++j) {
-    if (j == 14) continue;
+    if (j == kUninstalledSlot) continue;
     valid = std::isfinite(cmd.q[j]) && std::isfinite(cmd.dq[j]) &&
             std::isfinite(cmd.tau[j]) && std::isfinite(cmd.kp[j]) &&
             std::isfinite(cmd.kd[j]) &&
@@ -351,9 +366,10 @@ bool Protocol::Tick(uint64_t now, uint64_t wall_us) {
   output_.sequence = pending_.sequence;
   output_.q = pending_.q;
   output_.first_output_us = wall_us;
-  output_.control_us = wall_us;
-  output_.applied_key_valid = true;
-  output_.association_source_type = 1;  // EXTERNAL, from this accepted synthetic frame.
+  output_.applied_policy_id = kExternalPolicyId;
+  output_.applied_input_state_id = pending_.input_state_id;
+  output_.applied_input_state_ts_us = pending_.input_state_ts_us;
+  output_.applied_infer_duration_us = pending_.infer_duration_us;
   has_pending_ = false;
   return true;
 }

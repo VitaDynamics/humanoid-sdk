@@ -15,12 +15,12 @@ def run_once(
 ) -> None:
     state = source.wait_state(timeout)
     emit(f"state_id={state.state_id} ts_state_real_us={state.ts_state_real_us}")
-    for index, (q,dq,error) in enumerate(zip(state.q, state.dq, state.error_code)):
+    for index, (q,dq,error) in enumerate(zip(state.motor_q, state.motor_dq, state.motor_error_code)):
         emit(f"joint[{index}] error_code={error} q={q:.6f} dq={dq:.6f}")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Read one public31 body state")
+    parser = argparse.ArgumentParser(description="Read one BodyState v4 sample")
     parser.add_argument("--group", default="default")
     parser.add_argument("--timeout", type=float, default=5.0)
     args = parser.parse_args()

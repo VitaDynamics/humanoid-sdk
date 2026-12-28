@@ -1,8 +1,8 @@
 {
   "format_version": 1,
   "capture": {
-    "bytes": 4685,
-    "sha256": "bd634bfd453bbe4cb7a37ae518b2dd1fe115b44e96d387d23a2dc9357391ea83"
+    "bytes": 4762,
+    "sha256": "60bbe8c407268add906a9ef9dde0723903714bd4ea782a7f0724336b0d17deef"
   },
   "files": {
     "brainco/info.fb": {
@@ -10,8 +10,8 @@
       "sha256": "1fc396edc27105095fce1babd8ff07ad718a03fe17d2dc2a3f88ab5b2ef67466"
     },
     "brainco/robot_info.fb": {
-      "bytes": 5328,
-      "sha256": "8b2261a32a5fb8888012b5e4d8f1b70ead1ccc80ddf8cff583dd6c2df048fac8"
+      "bytes": 5112,
+      "sha256": "8d74b6f2dc8d24115d1c45d9a47db3dc478c61fd5aa5eec0aca2872b27d254ff"
     },
     "brainco/touch.fb": {
       "bytes": 392,
@@ -50,8 +50,8 @@
       "sha256": "590123e551b81dce999627705c348b3bc58faab62d941abd5f2cf98b33427f4b"
     },
     "linker/robot_info.fb": {
-      "bytes": 3952,
-      "sha256": "6b8043decc290a88f7f006fb7521d8ce4881708f02929a40b54d5adeab2d21c8"
+      "bytes": 3736,
+      "sha256": "ae122fefc82da6225838bb1386a39c327956783b20670772a13a7e5bf5ea4357"
     },
     "linker/temperature.fb": {
       "bytes": 288,
@@ -86,8 +86,8 @@
       "sha256": "86945a219a90e9587bfd968ac6908d61808c0375ebf7ce940c5f4ca6b4241928"
     },
     "static/new_runtime_robot_info.fb": {
-      "bytes": 4480,
-      "sha256": "c46205dc4bfa85df05aef009be4f13ff4582411ddb5db452d0345fbd8822fd4b"
+      "bytes": 4264,
+      "sha256": "1b5d1fe749c2ab62f71df1a9b70b92d1f63931a744f757fac062a3b6a8ebd592"
     },
     "static/right_info.fb": {
       "bytes": 656,
@@ -102,8 +102,8 @@
       "sha256": "c6c41e39d448be36354f8873b40bacc2991b05fc8235c928fe04a4c4e2aec08f"
     },
     "static/robot_info.fb": {
-      "bytes": 4480,
-      "sha256": "b672544bffee89d8e3c2bbc53ee325c312327ecee651a0e2855667ff0b732544"
+      "bytes": 4264,
+      "sha256": "a8b392b62a11ec6fbb2a11d00db5f5a07304635a37973aab29173c6a6e438656"
     }
   },
   "producer": {
@@ -118,6 +118,6 @@
     "end_effector_info": "8dd15eda68f60ce856b7faa6163e0c0783ad03ed7f806b6151bcf6ba1958f484",
     "end_effector_state": "7eaf33a9bebc154b9acc2880a0c41596cdb2b9debb057a24f7b2a9d27c6d81d2",
     "end_effector_touch": "bc44faafde3fa90101f8803389ddfd2f483ab317905b69be6e89a6166e5f2052",
-    "get_robot_info": "a3e4e3a827c3ae282198bdc2f82b1844b03b64b221594ed7ee5b09a8ac8b0ca6"
+    "get_robot_info": "bf6d19c7fe790039c1490e472730cd0e344c4937afd0192f5c34b03970ec38fc"
   }
 }

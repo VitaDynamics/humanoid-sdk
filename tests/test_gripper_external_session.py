@@ -41,7 +41,7 @@ class ExternalLifecycleTest(unittest.TestCase):
                 commands = [value for topic, value in c.transport.published if topic == BODY_CMD_TOPIC]
                 self.assertEqual(len(commands), 4)
                 self.assertEqual({topic for topic, _ in c.transport.published},
-                                 {BODY_CMD_TOPIC, '/sdk/foot_humanoid/control/request'})
+                                 {BODY_CMD_TOPIC, '/control/request'})
                 for command in commands:
                     self.assertEqual(len(command.joints), 31)
                     self.assertEqual([j.q for j in command.joints],

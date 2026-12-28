@@ -13,8 +13,9 @@ class _StateStream:
         body_state = importlib.import_module("lowlevel.BodyState").BodyState
         if (not callable(getattr(body_state, 'GetRootAs', None))
                 or not callable(getattr(body_state, 'RuntimeId', None))
-                or not callable(getattr(body_state, 'Joints', None))
-                or hasattr(body_state, 'DescriptorRef')):
+                or not callable(getattr(body_state, 'MotorJoints', None))
+                or not callable(getattr(body_state, 'VirtualJoints', None))
+                or hasattr(body_state, 'RosterVersion')):
             raise AortaBindingsUnavailableError('incompatible BodyState direct-runtime bindings')
         decoder = body_state.GetRootAs
         self.node = aorta.Node(node_name, group)
@@ -61,4 +62,4 @@ def create_state_stream(**kwargs):
         return _StateStream(**kwargs)
     except (ImportError, OSError) as error:
         raise AortaBindingsUnavailableError(
-            "the compatible Aorta body31 bindings are unavailable") from error
+            "the compatible Aorta BodyState v4 bindings are unavailable") from error

@@ -118,7 +118,7 @@ class StateSourceTest(unittest.TestCase):
         source.close()
         source.close()
         self.assertEqual(old.body_state().state_id, 91)
-        self.assertTrue(math.isnan(old.body_state().joints[14].q))
+        self.assertTrue(math.isnan(old.body_state().motor_joints[14].q))
         source._stream.close.assert_called_once_with()
         with self.assertRaisesRegex(RuntimeError, 'closed') as error:
             source.snapshot()
@@ -183,10 +183,10 @@ class StateSourceTest(unittest.TestCase):
         # The envelope and Ref are valid, but the Body joint vector is malformed.
         data = bytearray(make_state(runtime_id=11)[0])
         view = module('BodyState').BodyState.GetRootAs(data)
-        vector = view._tab.Vector(view._tab.Offset(22))
-        struct.pack_into('<I', data, vector - 4, 30)
+        vector = view._tab.Vector(view._tab.Offset(18))
+        struct.pack_into('<I', data, vector - 4, 65)
         obj = module('BodyState').BodyStateT.InitFromObj(make_state(runtime_id=11)[1])
-        obj.joints = None
+        obj.motorJoints = None
         builder = flatbuffers.Builder(1)
         builder.Finish(obj.Pack(builder))
         for invalid in (data, bytes(builder.Output())):

@@ -26,47 +26,42 @@ except ImportError:
     native = None
 
 
-def state_buffer(seed, *, count=31, missing_joints=False, missing_imus=False,
-                 missing_sample=False, protocol=3):
+def state_buffer(seed, *, count=31, virtual_count=31, missing_joints=False,
+                 missing_imus=False, missing_sample=False, protocol=4):
     rng = random.Random(seed)
-    builder = flatbuffers.Builder(1)
-    imu_module = module('BodyImuSample')
-    imus = []
     floats = [0., -0., 2**-149, -2**-149, math.nan, math.inf, -math.inf]
     floats += [rng.uniform(-100, 100) for _ in range(16)]
-    for i in range(seed % 5):
-        imu_module.BodyImuSampleStart(builder)
-        imu_module.BodyImuSampleAddLocation(builder, [0, 1, 2, 255][i % 4])
-        imu_module.BodyImuSampleAddStatus(builder, [0, 1, 7, 255][i % 4])
-        for name in ('TsSampledUs', 'TsAcquiredHwUs', 'TsIngestedUs', 'TsAssembledUs'):
-            getattr(imu_module, 'BodyImuSampleAdd' + name)(builder, rng.randrange(2**64))
-        if not missing_sample:
-            groups = [tuple(rng.choice(floats) for _ in range(n)) for n in (4, 3, 3, 3)]
-            imu_module.BodyImuSampleAddState(builder, module('BodyImuState').CreateBodyImuState(builder, *groups))
-        imus.append(imu_module.BodyImuSampleEnd(builder))
+    imu = module('BodyImuState').BodyImuStateT
+    motor = module('MotorJointState').MotorJointStateT
+    virtual = module('VirtualJointState').VirtualJointStateT
     m = module('BodyState')
-    m.BodyStateStartImuStatesVector(builder, len(imus))
-    for v in reversed(imus): builder.PrependUOffsetTRelative(v)
-    imu_vector = builder.EndVector()
-    m.BodyStateStartJointsVector(builder, count)
-    for _ in range(count):
-        module('BodyJointState').CreateBodyJointState(builder,
-            *(rng.randrange(2**64) for _ in range(3)),
-            *(rng.choice(floats) for _ in range(3)), rng.choice([0, 8, 255, 0x80000000, 0xffffffff]))
-    joints = builder.EndVector()
-    m.BodyStateStart(builder)
-    m.BodyStateAddProtocolVersion(builder, protocol)
-    m.BodyStateAddRosterVersion(builder, rng.randrange(2**32))
-    for name in ('StateId', 'TsStateRealUs', 'TsStatePubUs', 'TsConsumedUs',
-                 'AppliedSessionId', 'AppliedSequence', 'TsFirstOutputUs', 'TsControlUs'):
-        getattr(m, 'BodyStateAdd' + name)(builder, rng.randrange(2**64))
-    m.BodyStateAddRuntimeId(builder, 2**64-1)
-    m.BodyStateAddAppliedKeyValid(builder, bool(seed % 2))
-    m.BodyStateAddAssociationSourceType(builder, seed % 256)
-    m.BodyStateAddAttitudeValid(builder, bool(seed % 2))
-    if not missing_joints: m.BodyStateAddJoints(builder, joints)
-    if not missing_imus: m.BodyStateAddImuStates(builder, imu_vector)
-    builder.Finish(m.BodyStateEnd(builder))
+    imus = []
+    for i in range(seed % 5):
+        stamps = [rng.randrange(2**64) for _ in range(4)]
+        groups = [tuple(rng.choice(floats) for _ in range(n)) for n in (4, 3, 3, 3, 3)]
+        if missing_sample:
+            groups = [(0.,) * n for n in (4, 3, 3, 3, 3)]
+        imus.append(imu(*stamps, *groups, rng.choice(floats), [0, 1, 2, 255][i % 4],
+                        7 if missing_sample else [0, 1, 7, 255][i % 4], 7))
+    motors = [motor(*(rng.randrange(-(1 << 31), 1 << 31) for _ in range(3)),
+                    *(rng.choice(floats) for _ in range(3)),
+                    rng.choice([0, 8, 255, 0x80000000, 0xffffffff]), -20, 53, 4825, 1)
+              for _ in range(count)]
+    virtuals = [virtual(*(rng.choice(floats) for _ in range(3))) for _ in range(virtual_count)]
+    state = m.BodyStateT(
+        protocolVersion=protocol, stateId=rng.randrange(2**64),
+        tsStateRealUs=rng.randrange(2**64), tsStatePubUs=rng.randrange(2**64),
+        tsConsumedUs=rng.randrange(2**64), runtimeId=2**64-1,
+        tsHwBaseUs=rng.randrange(2**64), appliedPolicyId=seed,
+        appliedSessionId=rng.randrange(2**64), appliedSequence=rng.randrange(2**64),
+        tsFirstOutputUs=rng.randrange(2**64), appliedInputStateId=rng.randrange(2**64),
+        appliedInputStateTsUs=rng.randrange(2**64), appliedPolicyStageDtUs=-seed,
+        appliedInferDurationUs=seed * 2, virtualJointValidMask=(1 << min(virtual_count, 64)) - 1,
+        motorJoints=None if missing_joints else motors, virtualJoints=virtuals,
+        imuStates=None if missing_imus else imus,
+    )
+    builder = flatbuffers.Builder(1)
+    builder.Finish(state.Pack(builder))
     return bytes(builder.Output())
 
 
@@ -105,37 +100,28 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
         for kwargs in ({'missing_imus':True}, {'missing_sample':True}):
             with self.subTest(**kwargs): self.compare(state_buffer(3, **kwargs))
         missing = state_buffer(3, missing_joints=True)
-        with self.assertRaisesRegex(ValueError, '31 joint slots'):
+        with self.assertRaisesRegex(ValueError, 'requires motor and virtual joint vectors'):
             _decode_body_state_python(module('BodyState').BodyState.GetRootAs(missing))
-        with self.assertRaisesRegex(ValueError, '31 joint slots'):
+        with self.assertRaisesRegex(ValueError, 'requires motor and virtual joint vectors'):
             decode_body_state_native(missing)
         b = flatbuffers.Builder(1);m = module('BodyState')
-        m.BodyStateStart(b);m.BodyStateAddProtocolVersion(b, 3);m.BodyStateAddRuntimeId(b, 11);b.Finish(m.BodyStateEnd(b))
-        with self.assertRaisesRegex(ValueError, '31 joint slots'):
+        m.BodyStateStart(b);m.BodyStateAddProtocolVersion(b, 4);m.BodyStateAddRuntimeId(b, 11);b.Finish(m.BodyStateEnd(b))
+        with self.assertRaisesRegex(ValueError, 'requires motor and virtual joint vectors'):
             self.compare(bytes(b.Output()))
 
     def test_wrong_protocol_and_present_wrong_joint_lengths_reject(self):
-        for kwargs in ({'protocol':0}, {'protocol':1}, {'protocol':2}, {'protocol':4}, {'protocol':0xffffffff},
-                       {'count':0}, {'count':30}, {'count':32}, {'count':42}):
+        for kwargs in ({'protocol':0}, {'protocol':1}, {'protocol':2}, {'protocol':3}, {'protocol':0xffffffff},
+                       {'count':0}, {'count':65}, {'virtual_count':0}, {'virtual_count':65}):
             view = module('BodyState').BodyState.GetRootAs(state_buffer(1, **kwargs))
             with self.subTest(**kwargs):
                 with self.assertRaises(ValueError): _decode_body_state_python(view)
                 with self.assertRaises(ValueError): decode_body_state(view)
 
-    def test_valid_zero_key_all_source_association_reaches_native_dto(self):
-        m = module('BodyState')
-        for source in (0, 1, 2, 3, 4, 5, 6, 255):
-            with self.subTest(source=source):
-                obj = m.BodyStateT.InitFromObj(make_state()[1])
-                obj.runtimeId = 2**64-1
-                obj.tsControlUs, obj.appliedKeyValid, obj.associationSourceType = 2**64-2, True, source
-                b = flatbuffers.Builder(1); b.Finish(obj.Pack(b))
-                state = self.compare(bytes(b.Output()))
-                self.assertEqual((state.applied_session_id, state.applied_sequence, state.ts_first_output_us), (0, 0, 0))
-                self.assertTrue(state.applied_key_valid)
-                self.assertEqual(state.association_source_type, source)
-                self.assertEqual(state.runtime_id, 2**64-1)
-                self.assertEqual(state.ts_control_us, 2**64-2)
+    def test_dynamic_motor_and_virtual_rosters(self):
+        for motors, virtual in ((30, 31), (31, 31), (1, 2), (64, 64)):
+            with self.subTest(motors=motors, virtual=virtual):
+                state = self.compare(state_buffer(3, count=motors, virtual_count=virtual))
+                self.assertEqual((len(state.motor_joints), len(state.virtual_joints)), (motors, virtual))
 
     def test_present_zero_runtime_is_rejected_by_python_and_native(self):
         m = module('BodyState')
@@ -208,7 +194,7 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
                 decode.assert_called_with(data, 0)
         _state_decoder.cache_clear()
         with mock.patch('body_state_schema_meta.SCHEMA_HASH_HEX', 'wrong'):
-            with self.assertRaisesRegex(RuntimeError, 'pinned BodyState3'):
+            with self.assertRaisesRegex(RuntimeError, 'pinned BodyState4'):
                 decode_body_state_native(data)
         _state_decoder.cache_clear()
 
@@ -226,7 +212,7 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
                 first = read(0)
                 receipt = t._latest_sample
                 for bad in (b'bad', state_buffer(3, missing_joints=True),
-                            state_buffer(3, count=30)):
+                            state_buffer(3, count=65)):
                     put(bad)
                     with self.assertRaises(ValueError):
                         read(0)
@@ -245,7 +231,7 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
         _state_decoder.cache_clear()
         self.addCleanup(_state_decoder.cache_clear)
         with mock.patch.object(native, 'BODY_STATE_PROTOCOL_VERSION', 2):
-            with self.assertRaisesRegex(RuntimeError, 'pinned BodyState3'):
+            with self.assertRaisesRegex(RuntimeError, 'pinned BodyState4'):
                 decode_body_state_native(state_buffer(3))
         _state_decoder.cache_clear()
 
@@ -353,7 +339,7 @@ class NativeBodyPullTest(_NativeStateAssertions, unittest.TestCase):
             arrays.received_realtime_ns, arrays.pull_context_receive_stamp_ns))
         raw = None
         source.close()
-        self.assertEqual(float(arrays.q[0]), dto.joints[0].q)
+        self.assertEqual(float(arrays.q[0]), dto.virtual_joints[0].q)
         self.same(arrays.body_state(), dto)
 
     def test_busy_preserves_original_queue_and_foreign_candidate_preserves_cache(self):
@@ -377,8 +363,8 @@ class NativeBodyPullTest(_NativeStateAssertions, unittest.TestCase):
         b = self.receive(reader)
         got = source.transport._accept_state(
             (b, time.time_ns(), time.monotonic_ns()), arrays=True)
-        self.assertEqual(int(got.error_code[0]), 3)
-        self.assertEqual(int(a.error_code[0]), 1)
+        self.assertEqual(int(got.motor_error_code[0]), 3)
+        self.assertEqual(int(a.motor_error_code[0]), 1)
         b = accepted = None
 
     def test_close_busy_keeps_real_borrow_readable_then_explicit_drain(self):
@@ -532,7 +518,7 @@ class NativeBodyPullTest(_NativeStateAssertions, unittest.TestCase):
                     fresh = self.receive(reader)
                     got = transport._accept_state(
                         (fresh, time.time_ns(), time.monotonic_ns()), arrays=True)
-                    self.assertEqual(int(got.error_code[0]), 3)
+                    self.assertEqual(int(got.motor_error_code[0]), 3)
                     # Old wrapper must not observe or release this reused slot.
                     self.assertEqual(stale._discard(), 0)
                     with self.assertRaisesRegex(ValueError, 'released'):

@@ -123,7 +123,7 @@ def run_external(controller, command_loop, options, *, body,
     if body_enabled:
         info = body.require_body_info(controller, timeout)
         hold_slots = body._body_target_slots(info, require_zero=body_pose == 'zero')
-        hold_names = tuple(info.joint_names[i] for i in hold_slots)
+        hold_names = tuple(info.virtual_joint_names[i] for i in hold_slots)
         plan = None
         if body_pose == 'zero':
             module = _load_sibling_module('ee_fixed_stand_pose', 'fixed_stand_pose/fixed_stand_pose.py')
@@ -132,11 +132,11 @@ def run_external(controller, command_loop, options, *, body,
             controller, body_info=info, timeout=timeout, sleep=sleep, monotonic=monotonic,
             target_slots=hold_slots, position_limit_tolerance_rad=BODY_MEASURED_LIMIT_TOLERANCE_RAD)
         if plan is None:
-            pose = tuple(min(max(float(q), info.joints[i].q_min), info.joints[i].q_max)
+            pose = tuple(min(max(float(q), info.virtual_joints[i].limits.q_min), info.virtual_joints[i].limits.q_max)
                          if i in hold_slots else 0.0 for i, q in enumerate(initial.q))
             for i in hold_slots:
                 if pose[i] != float(initial.q[i]):
-                    emit(f'body hold target clamped: {info.joint_names[i]} '
+                    emit(f'body hold target clamped: {info.virtual_joint_names[i]} '
                          f'measured={float(initial.q[i]):.6f} target={pose[i]:.6f} rad')
         else:
             pose = plan.measured(initial, position_limit_tolerance_rad=BODY_MEASURED_LIMIT_TOLERANCE_RAD)
@@ -171,7 +171,7 @@ def run_external(controller, command_loop, options, *, body,
             pose = plan.measured(initial, position_limit_tolerance_rad=BODY_MEASURED_LIMIT_TOLERANCE_RAD)
             for i in hold_slots:
                 if pose[i] != float(initial.q[i]):
-                    emit(f'body zero start clamped: {info.joint_names[i]} '
+                    emit(f'body zero start clamped: {info.virtual_joint_names[i]} '
                          f'measured={float(initial.q[i]):.6f} target={pose[i]:.6f} rad')
         last_id = initial.state_id if initial is not None else None
         last_change = monotonic()
@@ -212,7 +212,7 @@ def run_external(controller, command_loop, options, *, body,
                     hold_peak_abs_error[i] = max(hold_peak_abs_error[i], abs(error))
                 if any(abs(e) > BODY_HOLD_POSITION_TOLERANCE_RAD for e in errors):
                     details = [
-                        f'{info.joint_names[i]}[{i}] target={pose[i]:.6f} '
+                        f'{info.virtual_joint_names[i]}[{i}] target={pose[i]:.6f} '
                         f'actual={state.q[i]:.6f} error={error:.6f} '
                         f'dq={state.dq[i]:.6f}'
                         for i, error in zip(hold_slots, errors)
@@ -228,7 +228,7 @@ def run_external(controller, command_loop, options, *, body,
                 return state
             if plan is None:
                 command = replace(hold, input_state_id=state.state_id,
-                                  input_state_ts_real_us=state.ts_state_real_us)
+                                  input_state_ts_us=state.ts_state_real_us)
             else:
                 plan.measured(state, position_limit_tolerance_rad=BODY_MEASURED_LIMIT_TOLERANCE_RAD)
                 q = pose if target is None else target(now) if callable(target) else target

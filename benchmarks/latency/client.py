@@ -44,7 +44,7 @@ def main():
         parser.error("invalid bounded benchmark")
     import locomotion_aorta.transport as sdk
     import locomotion_aorta.controller as controller_module
-    from locomotion_aorta import BodyCmd, BodyJointCmd, ExternalController, ServiceStatus
+    from locomotion_aorta import BodyCmd, JointCmd, ExternalController, ServiceStatus
     from aorta.publisher import Publisher
     from locomotion_aorta import _body_cmd_native as native
     require_installed_codec(sdk, native)
@@ -95,13 +95,13 @@ def main():
     def callback(state):
         with lock:
             try:
-                if state.protocol_version != 3 or len(state.joints) != 31 or not 0 < state.state_id <= 65000:
+                if state.protocol_version != 4 or len(state.virtual_joints) != 31 or not 0 < state.state_id <= 65000:
                     raise ValueError("invalid state slots/sequence")
                 command = BodyCmd(
                     runtime_id=state.runtime_id,
-                    input_state_id=state.state_id, input_state_ts_real_us=state.ts_state_real_us,
-                    joints=tuple(BodyJointCmd(m.q, m.dq, m.tau_est, 1., .5) if i in target_slots else BodyJointCmd()
-                                    for i, m in enumerate(state.joints)))
+                    input_state_id=state.state_id, input_state_ts_us=state.ts_state_real_us,
+                    joints=tuple(JointCmd(m.q, m.dq, m.tau_est, 1., .5) if i in target_slots else JointCmd()
+                                    for i, m in enumerate(state.virtual_joints)))
                 built_ns = time.monotonic_ns()
                 built_realtime_ns = time.time_ns()
                 sent = controller.publish(command, target_names=target_names, required_fields=0x1f)
@@ -120,29 +120,29 @@ def main():
     try:
         info = controller.get_robot_info(timeout=15.0)
         body = None if info.info is None else info.info.body
-        if (info.status != ServiceStatus.SUCCESS or body is None or body.slot_count != 31
-                or len(body.joints) != 31 or len(body.motor_identities) != 31
+        if (info.status != ServiceStatus.SUCCESS or body is None or len(body.virtual_joints) != 31
+                or len(body.motor_joints) != 30
                 or len(info.info.end_effectors) != 2
-                or tuple(body.joint_names) != tuple(f'mock_joint_{i}' for i in range(31))):
+                or tuple(body.virtual_joint_names) != tuple(f'mock_joint_{i}' for i in range(31))):
             raise ValueError("invalid actual Mock RobotInfo reply")
         # This synthetic benchmark fixture explicitly targets all slots except 14.
         target_slots = tuple(i for i in range(31) if i != 14)
-        if any(body.joints[i].is_mock for i in target_slots):
+        if any(body.virtual_joints[i].is_mock for i in target_slots):
             raise ValueError('synthetic benchmark target is unavailable')
-        if any(body.joints[i].supported_fields & 0x19 != 0x19
-               or not body.joints[i].valid_limits & 1 for i in target_slots):
+        if any(body.virtual_joints[i].limits.supported_fields & 0x19 != 0x19
+               or not body.virtual_joints[i].limits.valid_limits & 1 for i in target_slots):
             raise ValueError('synthetic benchmark target capability is unavailable')
-        target_names = tuple(body.joint_names[i] for i in target_slots)
+        target_names = tuple(body.virtual_joint_names[i] for i in target_slots)
         running = controller.enter_external(timeout=15.0)
         entered = True
         if not transport.publishers[sdk.BODY_CMD_TOPIC].wait_for_matching(15000):
             raise RuntimeError("mock command subscriber did not match")
         transport.subscribe(sdk.BODY_STATE_TOPIC, callback)
         (args.directory / "client_info.json").write_text(json.dumps({
-            "status": info.status, "slot_count": body.slot_count,
-            "joint_names": body.joint_names, "is_mock": [j.is_mock for j in body.joints],
-            "supported_fields": [j.supported_fields for j in body.joints],
-            "motor_identity_count": len(body.motor_identities), "end_effector_count": len(info.info.end_effectors),
+            "status": info.status, "slot_count": len(body.virtual_joints),
+            "joint_names": body.virtual_joint_names, "is_mock": [j.is_mock for j in body.virtual_joints],
+            "supported_fields": [(j.limits.supported_fields if j.limits else 0) for j in body.virtual_joints],
+            "motor_identity_count": len(body.motor_joints), "end_effector_count": len(info.info.end_effectors),
             "runtime_id": info.runtime_id, "client_id": running.client_id,
             "control_id": running.control_id, "generation": running.generation}))
         (args.directory / "client.ready").write_text("ready\n")

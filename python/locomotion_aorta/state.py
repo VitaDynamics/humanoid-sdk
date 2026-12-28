@@ -1,4 +1,4 @@
-"""Read-only body31 subscriptions and independently owned, lazy snapshots."""
+"""Read-only body feedback subscriptions and independently owned, lazy snapshots."""
 from __future__ import annotations
 
 import threading
@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
 
-from ._body_codec import decode_body_state, _require_body_joints
+from ._body_codec import decode_body_state, _body_joint_vectors
 from .body_types import BODY_STATE_PROTOCOL_VERSION, BodyState
 from .controller import _deadline, _RuntimeBinding, _nonempty_text
 from ._state_stream import create_state_stream
@@ -114,7 +114,7 @@ class BodyStateSource:
             if view.ProtocolVersion() != BODY_STATE_PROTOCOL_VERSION:
                 return
             runtime = view.RuntimeId()
-            _require_body_joints(view)
+            _body_joint_vectors(view)
         except (ValueError, TypeError, AttributeError, IndexError, OverflowError, struct.error):
             return
         with self._condition:

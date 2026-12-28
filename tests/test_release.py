@@ -21,21 +21,26 @@ class ReleaseTest(unittest.TestCase):
             "manifest_version", "sdk_version", "aorta_version", "flatbuffers_version",
             "humanoid_msgs_version", "python_requires", "platforms", "external_version", "control_request_version",
             "command_slots", "state_slots", "session_mode", "pc_session_profile", "body_protocol_version",
+            "body_cmd_protocol_version", "robot_info_protocol_version",
             "wheel_sha256", "dependency_release_tag", "dependency_release_repository",
             "aorta_abi_version", "schema_sha256", "aorta_native_header_sha256",
             "native_input_provenance", "trace_wheel_sha256", "trace_wheel_urls",
         })
         self.assertEqual(manifest["python_requires"], "==3.10.*")
         self.assertEqual(manifest["platforms"], ["manylinux_2_35_x86_64", "manylinux_2_35_aarch64"])
-        self.assertEqual(manifest["body_protocol_version"], 3)
-        self.assertEqual(manifest["control_request_version"], 4)
+        self.assertEqual(manifest["body_protocol_version"], 4)
+        self.assertEqual(manifest["body_cmd_protocol_version"], 6)
+        self.assertEqual(manifest["robot_info_protocol_version"], 3)
+        self.assertEqual(manifest["control_request_version"], 5)
         self.assertIn(f'version = "{manifest["sdk_version"]}"',
                       (ROOT / "pyproject.toml").read_text())
-        self.assertEqual(manifest["sdk_version"], "1.0.4rc1")
-        self.assertEqual(manifest["humanoid_msgs_version"], "0.1.10")
-        self.assertEqual(manifest["dependency_release_tag"], "deps-aorta-2026.11.23-schema-0.1.10")
-        self.assertEqual(manifest["wheel_sha256"]["vbot_humanoid_msgs-0.1.10-py3-none-any.whl"],
-                         "a3d00d77b3ce00975ffd2541fcf5909fbd7ce08587f8ebe1769d726f766917fa")
+        self.assertEqual(manifest["sdk_version"], "2.0.0rc1")
+        self.assertEqual(manifest["humanoid_msgs_version"], "0.2.0+pr156")
+        self.assertEqual(manifest["dependency_release_tag"], "deps-aorta-2026.11.23-schema-0.2.0+pr156")
+        self.assertEqual(manifest["wheel_sha256"]["vbot_humanoid_msgs-0.2.0+pr156-py3-none-any.whl"],
+                         "2f6c463ffefa1328ddb2d81730446cf08df3e6bb28b6d39ab1a61f2f4136a651")
+        self.assertEqual(manifest["native_input_provenance"]["schema_release_tag"],
+                         "humanoid-msgs-0.2.0+pr156")
         self.assertEqual(set(manifest["schema_sha256"]), {
             "body_cmd", "body_state", "control_ack", "control_request", "control_status",
             "end_effector_cmd", "end_effector_info", "end_effector_set_touch",

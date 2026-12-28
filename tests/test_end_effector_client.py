@@ -145,7 +145,7 @@ class Node:
 
     @contextmanager
     def registration(self, side, kind, *, required, wait=True):
-        topic = f'/sdk/foot_humanoid/end_effector/{side}/{kind}'
+        topic = f'/end_effector/{side}/{kind}'
         with self.registration_condition:
             already_registered = topic in self.subscriptions or not required
             initial_results = len(self.registration_results.get(topic, ()))
@@ -209,7 +209,7 @@ class Node:
                 side, 'touch',
                 required=kind == 'touch' or kind == 'info' and value.touchAvailable,
                 wait=wait and not getattr(self.callback_context, 'active', False)):
-            decoder, handler = self.subscriptions[f'/sdk/foot_humanoid/end_effector/{side}/{kind}']
+            decoder, handler = self.subscriptions[f'/end_effector/{side}/{kind}']
             previous = getattr(self.callback_context, 'active', False)
             self.callback_context.active = True
             try:
@@ -1003,7 +1003,7 @@ class EndEffectorClientTest(unittest.TestCase):
                         None, '/same-callback-thread', lambda *_args: None, qos=None)
                 if not nested:
                     node.emit('left', 'info', info_object(touch=True))
-            topic = '/sdk/foot_humanoid/end_effector/left/touch'
+            topic = '/end_effector/left/touch'
             with node.registration_condition:
                 self.assertTrue(node.registration_condition.wait_for(
                     lambda: topic in node.subscriptions, 1))
@@ -1048,7 +1048,7 @@ class EndEffectorClientTest(unittest.TestCase):
                 node.emit('left', 'info', info_object(touch=True))
                 node.emit('left', 'touch', touch_object())
                 self.assertEqual(client.wait_touch(.01).touch_state_id, 1)
-                topic = '/sdk/foot_humanoid/end_effector/left/touch'
+                topic = '/end_effector/left/touch'
                 self.assertEqual(node.registration_attempts.count(topic), 2)
                 self.assertEqual(len(node.registration_results[topic]), 2)
                 self.assertIsInstance(node.registration_results[topic][0], OSError)
@@ -1122,14 +1122,14 @@ class EndEffectorClientTest(unittest.TestCase):
                         if acquired:
                             condition.release()
                     self.assertTrue(client._closed)
-                    topic = '/sdk/foot_humanoid/end_effector/left/touch'
+                    topic = '/end_effector/left/touch'
                     with node.registration_condition:
                         self.assertEqual(node.registration_results.get(topic, []), [])
                 finally:
                     inspected.set()
             close_handles.assert_called_once()
         self.assertEqual(errors, [])
-        self.assertNotIn('/sdk/foot_humanoid/end_effector/left/touch', client._subscriptions)
+        self.assertNotIn('/end_effector/left/touch', client._subscriptions)
         self.assertTrue(all(handle.close_count == 1 for handle in node.handles))
 
     def test_read_only_cli_is_actual_client_consumer_without_control_or_touch_writes(self):
@@ -1678,7 +1678,7 @@ class EndEffectorClientTest(unittest.TestCase):
                     if request.operation == ControlOperation.COMMIT:
                         t._pulls[CONTROL_STATUS_TOPIC].samples.append(SimpleNamespace(payload=ControlStatus(
                             status_seq=1, current_action='EXTERNAL', phase=ExternalPhase.RUNNING,
-                            client_id=9, control_id=13, generation=42, runtime_id=100)))
+                            client_id=9, control_id=13, generation=42, runtime_id=100, active_joint_space=1)))
                 t._publish_control = control
                 c.enter_external(.2)
                 client = EndEffectorClient('left', connection=c)
@@ -1695,7 +1695,7 @@ class EndEffectorClientTest(unittest.TestCase):
                         self.assertTrue(entered.wait(2))
                         status = ControlStatus(status_seq=2, current_action='EXTERNAL',
                             phase=ExternalPhase.RUNNING, client_id=9, control_id=13,
-                            generation=42, runtime_id=100)
+                            generation=42, runtime_id=100, active_joint_space=1)
                         if change is not None:
                             t._pulls[CONTROL_STATUS_TOPIC].samples.append(SimpleNamespace(
                                 payload=dataclasses.replace(status, **change)))

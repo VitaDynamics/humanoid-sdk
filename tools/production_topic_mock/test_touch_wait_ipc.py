@@ -81,7 +81,7 @@ def touch_wait_client(mode, output):
         controller.get_robot_info(5)
         actual_body = controller.wait_body_state(5)
         ref = actual_body.runtime_id
-        assert actual_body.protocol_version == 3
+        assert actual_body.protocol_version == 4
         bindings, rpc_bindings = codec.load_bindings(), codec.load_touch_bindings()
         # SYNTHETIC loopback peer emulates a controllable axis; it is not a device.
         info = module('EndEffectorInfo').EndEffectorInfoT(protocolVersion=1, runtimeId=ref,
@@ -96,7 +96,7 @@ def touch_wait_client(mode, output):
         node = controller.transport.node
         endpoint = EndEffectorClient('left', connection=controller,
                                      observation_sources=((SampleStream.EE_STATE, 1),))
-        topic = '/sdk/foot_humanoid/end_effector/left'
+        topic = '/end_effector/left'
         info_pub = node.create_publisher_typed(bindings.metas['info'], topic+'/info', qos=aorta.QoS.state_update())
         state_pub = node.create_publisher_typed(bindings.metas['state'], topic+'/state', qos=aorta.QoS.sensor_data())
         publishers.extend((info_pub, state_pub))

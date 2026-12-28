@@ -95,23 +95,23 @@ class Policy:
         self.history: deque[tuple[float, ...]] = deque(maxlen=6)
 
     def roster(self, body: Any) -> dict[str, int]:
-        names = tuple(body.joint_names)
-        if body.slot_count != 31 or len(names) != 31 or len(set(names)) != 31:
+        names = tuple(body.virtual_joint_names)
+        if len(body.virtual_joints) != 31 or len(names) != 31 or len(set(names)) != 31:
             raise ValueError('get_robot_info must provide 31 unique public joint names')
         if set(names) != set(self.names) | {'waist_roll_joint'}:
             raise ValueError('get_robot_info roster differs from model plus unpopulated roll')
-        if (len(body.joints) != 31 or
-                any(cap.body_index != i for i, cap in enumerate(body.joints))):
+        if (len(body.virtual_joints) != 31 or
+                any(cap.index != i for i, cap in enumerate(body.virtual_joints))):
             raise ValueError('get_robot_info capability count differs from roster')
         indices = {name: i for i, name in enumerate(names)}
-        unavailable = [name for name in self.names if body.joints[indices[name]].is_mock]
+        unavailable = [name for name in self.names if body.virtual_joints[indices[name]].is_mock]
         if unavailable:
             raise ValueError('policy joints are unavailable: ' + ', '.join(unavailable))
         for name in self.names:
-            cap = body.joints[indices[name]]
-            if (cap.supported_fields & 0x19 != 0x19 or not cap.valid_limits & 1
-                    or not math.isfinite(cap.q_min) or not math.isfinite(cap.q_max)
-                    or cap.q_min > cap.q_max):
+            cap = body.virtual_joints[indices[name]]
+            if (cap.limits is None or cap.limits.supported_fields & 0x19 != 0x19 or not cap.limits.valid_limits & 1
+                    or not math.isfinite(cap.limits.q_min) or not math.isfinite(cap.limits.q_max)
+                    or cap.limits.q_min > cap.limits.q_max):
                 raise ValueError(f'policy joint position capability or limit unavailable: {name}')
         return indices
 
@@ -122,27 +122,31 @@ class Policy:
             raise ValueError('BodyState must contain the 31 public joints')
         if hasattr(state, 'imu_values'):
             samples = [i for i, location in enumerate(state.imu_location) if location == hip]
-            if len(samples) != 1 or not state.imu_state_present[samples[0]]:
+            if len(samples) != 1:
                 raise ValueError('BodyState lacks one unambiguous HIP IMU sample')
             i = samples[0]
-            if not state.attitude_valid or state.imu_status[i] != BodySampleStatus.OK:
+            if not state.hip_attitude_valid or state.imu_status[i] != BodySampleStatus.OK:
                 raise ValueError('HIP attitude/gyro feedback is invalid')
             quat = tuple(float(v) for v in state.imu_values[i, :4])
             gyro = tuple(float(v) for v in state.imu_values[i, 4:7])
         else:
             samples = [sample for sample in state.imu_states if sample.location == hip]
-            if len(samples) != 1 or samples[0].state is None:
+            if len(samples) != 1:
                 raise ValueError('BodyState lacks one unambiguous HIP IMU sample')
             sample = samples[0]
-            if not state.attitude_valid or sample.status != BodySampleStatus.OK:
+            if not state.hip_attitude_valid or sample.status != BodySampleStatus.OK:
                 raise ValueError('HIP attitude/gyro feedback is invalid')
-            quat, gyro = tuple(sample.state.quaternion), tuple(sample.state.gyroscope)
+            quat, gyro = tuple(sample.quaternion), tuple(sample.gyroscope)
         if len(quat) != 4 or len(gyro) != 3 or len(command) != 4:
             raise ValueError('invalid quaternion/gyro/velocity-height dimensions')
+        if len(errors) != len(body.motor_joints):
+            raise ValueError('BodyState motor roster differs from BodyInfo')
+        if any(error != JointError.NONE for error in errors):
+            raise ValueError('policy motor feedback contains an error')
         q, dq = [], []
         for name in self.names:
             i = indices[name]
-            if errors[i] != JointError.NONE:
+            if not state.virtual_joint_valid_mask & (1 << i):
                 raise ValueError(f'policy joint feedback is invalid: {name}')
             q.append(float(positions[i]))
             dq.append(float(velocities[i]))
@@ -180,8 +184,8 @@ class Policy:
                 q = clamp(q, *self.contract['joint_limits'][name])
             kp = self.contract['joint_kp'].get(name, self.kp[p])
             kd = self.contract['joint_kd'].get(name, self.kd[p])
-            cap = body.joints[indices[name]]
-            if not cap.q_min <= q <= cap.q_max:
+            cap = body.virtual_joints[indices[name]]
+            if not cap.limits.q_min <= q <= cap.limits.q_max:
                 raise ValueError(f'policy target outside BodyInfo limit: {name}')
             targets[indices[name]] = MotorTarget(q=q, kp=kp, kd=kd)
         # The profile does not target waist roll; its fixed wire slot is a command placeholder.
@@ -254,10 +258,10 @@ class Model:
 
 
 def bodycmd(api: Any, targets: Sequence[MotorTarget], state: Any) -> Any:
-    return api.BodyCmd(joints=tuple(api.BodyJointCmd(q=m.q,dq=m.dq,tau=m.tau,kp=m.kp,kd=m.kd) for m in targets),
+    return api.BodyCmd(joints=tuple(api.JointCmd(q=m.q,dq=m.dq,tau=m.tau,kp=m.kp,kd=m.kd) for m in targets),
                       action=api.BodyCmdAction.EXTERNAL,
                       input_state_id=state.state_id,
-                      input_state_ts_real_us=state.ts_state_real_us)
+                      input_state_ts_us=state.ts_state_real_us)
 
 
 def live(controller: Any, api: Any, policy: Policy, model: Any,
@@ -315,7 +319,7 @@ def live(controller: Any, api: Any, policy: Policy, model: Any,
             cycles += 1
             row = dict(cycle=cycles, state_id=state.state_id,
                        input_state_id=state.state_id,
-                       input_state_ts_real_us=state.ts_state_real_us,
+                       input_state_ts_us=state.ts_state_real_us,
                        S2=time.time_ns(), S3=NOT_MEASURED, S4=NOT_MEASURED,
                        S5=NOT_MEASURED, S6=NOT_MEASURED,
                        session_id=NOT_MEASURED, sequence=NOT_MEASURED,

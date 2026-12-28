@@ -21,11 +21,13 @@ from .transport import (
 )
 from .types import (
     CONTROL_ERROR_LAYOUT_MISMATCH,
+    CONTROL_ERROR_UNSUPPORTED_JOINT_SPACE,
     ControlAck,
     ControlOperation,
     ControlRequest,
     ControlStatus,
     ExternalPhase,
+    JointSpace,
     PROTOCOL_VERSION,
     _positive_timeout,
 )
@@ -33,9 +35,9 @@ from .types import (
 from ._body_codec import _same_body_description
 
 from .body_types import (
-    BODY_SLOTS, BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
-    BODY_STATE_PROTOCOL_VERSION, LEGACY_BODY_ROSTER_VERSION, BodyState, BodyCmd,
-    BodyJointCmd, BodyCmdAction, BodyInfo, GetRobotInfoResponse, ServiceStatus,
+    BODY_CMD_PROTOCOL_VERSION, BODY_STATE_PROTOCOL_VERSION, ROBOT_INFO_PROTOCOL_VERSION,
+    MAX_BODY_JOINTS, BodyState, BodyCmd, JointCmd, BodyCmdAction, BodyInfo,
+    GetRobotInfoResponse, ServiceStatus,
     _BODY_FIELD_ALL, _BODY_FIELD_KP, _BODY_FIELD_Q,
 )
 
@@ -102,6 +104,7 @@ class _RuntimeBinding:
     def accept_discovery(self, reply, observed_runtime) -> bool:
         if (reply.status not in (ServiceStatus.SUCCESS, ServiceStatus.PARTIAL_SUCCESS)
                 or reply.info is None or reply.info.body is None
+                or reply.info.protocol_version != ROBOT_INFO_PROTOCOL_VERSION
                 or not _valid_generation(reply.runtime_id)):
             return False
         runtime = reply.runtime_id
@@ -197,6 +200,7 @@ class ExternalController:
         self._expected_ack: ControlOperation | None = None
         self._request_id: str | None = None
         self._request_action: str | None = None
+        self._active_joint_space = JointSpace.UNKNOWN
         self._control_id = 0
         self._external_session_id = 0
         self._next_external_sequence = 1
@@ -297,15 +301,16 @@ class ExternalController:
             self._trace.discovery(reply)
         return reply
 
-    def enter_external(self, timeout: float) -> ControlStatus:
+    def enter_external(self, timeout: float = 5.0, *, joint_space: int = JointSpace.VIRTUAL) -> ControlStatus:
         """Enter EXTERNAL with no automatic expiry.
 
         timeout bounds entry only. Call exit_external() to release control;
         command-stream timeout and safety checks remain active.
         """
-        return self.enter_control("EXTERNAL", timeout)
+        return self.enter_control("EXTERNAL", timeout, joint_space=joint_space)
 
-    def enter_control(self, action_name: str, timeout: float) -> ControlStatus:
+    def enter_control(self, action_name: str, timeout: float, *,
+                      joint_space: int = JointSpace.VIRTUAL) -> ControlStatus:
         """Bind this connection to EXTERNAL or the robot's HUMANOID_TELEOP.
 
         Return only after accepted COMMIT and actual matching RUNNING status.
@@ -313,10 +318,10 @@ class ExternalController:
         HUMANOID_TELEOP accepts EE input; BodyCmd remains EXTERNAL-only.
         """
         if self._trace is not None:
-            return self._trace.call('control_enter', self._enter_control_observed, action_name, timeout)
-        return self._enter_control_observed(action_name, timeout)
+            return self._trace.call('control_enter', self._enter_control_observed, action_name, timeout, joint_space)
+        return self._enter_control_observed(action_name, timeout, joint_space)
 
-    def _enter_control_observed(self, action_name, timeout):
+    def _enter_control_observed(self, action_name, timeout, joint_space):
         if (not isinstance(action_name, str)
                 or action_name not in ("EXTERNAL", "HUMANOID_TELEOP")):
             raise ValueError("action_name must be EXTERNAL or HUMANOID_TELEOP")
@@ -327,12 +332,11 @@ class ExternalController:
                 raise ExternalControlError("a control request is already active")
             if self._runtime_binding.runtime_id is None or self._body_info is None:
                 raise NotRunningError('get_robot_info must establish a valid runtime first')
-            if (self._body_info.roster_version > LEGACY_BODY_ROSTER_VERSION
-                    and self._body_info.layout_fingerprint == 0):
-                raise ExternalControlError(
-                    f'non-legacy BodyInfo (roster_version={self._body_info.roster_version}) '
-                    'requires a nonzero layout_fingerprint before control entry'
-                )
+            if not self._body_info.layout_fingerprint:
+                raise ExternalControlError('BodyInfo requires a nonzero layout_fingerprint before control entry')
+            if (not isinstance(joint_space, int) or isinstance(joint_space, bool)
+                    or not self._body_info.supports_joint_space(joint_space)):
+                raise ValueError('BodyInfo does not support the requested joint space')
             runtime_id = self._runtime_binding.runtime_id
         if action_name == 'EXTERNAL':
             self.transport._prepare_body_output()
@@ -347,6 +351,7 @@ class ExternalController:
             request_id = str(uuid.uuid4())
             self._request_id = request_id
             self._request_action = action_name
+            self._active_joint_space = joint_space
             self.client_id = 0
             self._control_id = 0
             self._external_session_id = 0
@@ -362,6 +367,8 @@ class ExternalController:
                 request_id, ControlOperation.PREPARE, deadline
             )
             self._require_accepted(prepare_ack)
+            if prepare_ack.joint_space != joint_space:
+                raise ControlRejectedError("PREPARE acknowledgement changed the requested joint space")
             if not _valid_generation(prepare_ack.control_id) or not _valid_generation(prepare_ack.client_id):
                 raise ControlRejectedError(
                     "PREPARE was accepted without canonical client/control identity"
@@ -381,6 +388,8 @@ class ExternalController:
                 request_id, ControlOperation.COMMIT, deadline
             )
             self._require_accepted(commit_ack)
+            if commit_ack.joint_space != joint_space:
+                raise ControlRejectedError("COMMIT acknowledgement changed the prepared joint space")
             if commit_ack.control_id != self._control_id or commit_ack.client_id != self.client_id:
                 raise ControlRejectedError(
                     "COMMIT acknowledgement changed the prepared identity"
@@ -459,7 +468,14 @@ class ExternalController:
             self._ensure_open()
             body_info = self._body_info
             runtime_id = self._runtime_binding.runtime_id
-            _validate_body_targets(command, body_info, target_names, required_fields)
+            joint_space = self._active_joint_space
+            if (not isinstance(command.joint_space, int) or isinstance(command.joint_space, bool)
+                    or command.joint_space not in (JointSpace.UNKNOWN, joint_space)):
+                raise InvalidCommandError('BodyCmd joint space differs from the active session')
+            _validate_body_targets(command, body_info, joint_space, target_names, required_fields)
+            layout_fingerprint = body_info.layout_fingerprint
+            if command.layout_fingerprint not in (0, layout_fingerprint):
+                raise InvalidCommandError('BodyCmd layout_fingerprint differs from BodyInfo')
             context = self._reserve_command_locked(
                 for_body=True, expected_runtime_id=command_runtime_id,
                 expected_control=current, expected_body_info=body_info,
@@ -474,8 +490,10 @@ class ExternalController:
             control_id=context.control_id,
             session_id=context.session_id,
             sequence=context.sequence,
-            ts_client_created_us=command.ts_client_created_us or time.monotonic_ns() // 1000,
-            ts_client_send_us=time.monotonic_ns() // 1000,
+            ts_client_created_us=command.ts_client_created_us or time.time_ns() // 1000,
+            ts_client_send_us=time.time_ns() // 1000,
+            layout_fingerprint=layout_fingerprint,
+            joint_space=joint_space,
         )
         if trace is not None:
             trace.update(session_id=external_command.session_id,
@@ -761,13 +779,13 @@ class ExternalController:
     def _on_body_state(self, lowstate: Any) -> None:
         accepted = False
         if (not isinstance(lowstate, BodyState) or
-                lowstate.protocol_version != BODY_STATE_PROTOCOL_VERSION or
-                not isinstance(lowstate.joints, tuple) or len(lowstate.joints) != BODY_SLOTS):
+                lowstate.protocol_version != BODY_STATE_PROTOCOL_VERSION):
             return
         with self._condition:
             if (not self._closed and not self._runtime_binding.poisoned
                     and _valid_generation(lowstate.runtime_id)
-                    and lowstate.runtime_id == self._runtime_binding.runtime_id):
+                    and lowstate.runtime_id == self._runtime_binding.runtime_id
+                    and _body_state_matches_roster(lowstate, self._body_info)):
                 self._latest_body_state = lowstate
                 accepted = True
                 self._condition.notify_all()
@@ -865,6 +883,7 @@ class ExternalController:
             control_id=self._control_id,
             runtime_id=self._runtime_binding.runtime_id,
             layout_fingerprint=layout_fingerprint,
+            joint_space=self._active_joint_space,
         )
 
     def _best_effort_cancel(self, *, request_id: str | None = None) -> None:
@@ -929,6 +948,7 @@ class ExternalController:
             and status.client_id == self.client_id
             and status.control_id == self._control_id
             and status.runtime_id == self._runtime_binding.runtime_id
+            and status.active_joint_space == self._active_joint_space
         )
 
     def _require_accepted(self, ack: ControlAck) -> None:
@@ -937,6 +957,8 @@ class ExternalController:
         detail = ack.reason or f"error code {ack.error_code}"
         if ack.error_code == CONTROL_ERROR_LAYOUT_MISMATCH:
             detail = f"layout_fingerprint mismatch (error_code={ack.error_code}): {detail}"
+        if ack.error_code == CONTROL_ERROR_UNSUPPORTED_JOINT_SPACE:
+            detail = f"unsupported joint space (error_code={ack.error_code}): {detail}"
         raise ControlRejectedError(
             f"{ack.operation.value} request was rejected: {detail}"
         )
@@ -944,6 +966,7 @@ class ExternalController:
     def _clear_session(self) -> None:
         self._request_id = None
         self._request_action = None
+        self._active_joint_space = JointSpace.UNKNOWN
         self.client_id = 0
         self._control_id = 0
         self._external_session_id = 0
@@ -999,13 +1022,26 @@ def _status_is_newer(
     return status.status_seq > previous.status_seq
 
 
-def _validate_body_targets(command: BodyCmd, body_info: BodyInfo | None,
+def _body_state_matches_roster(state, body: BodyInfo | None) -> bool:
+    if body is None:
+        return False
+    if hasattr(state, 'motor_q'):
+        motor_count, virtual_count = len(state.motor_q), len(state.virtual_q)
+    else:
+        motor_count, virtual_count = len(state.motor_joints), len(state.virtual_joints)
+    return motor_count == len(body.motor_joints) and virtual_count == len(body.virtual_joints)
+
+
+def _validate_body_targets(command: BodyCmd, body_info: BodyInfo | None, joint_space: int,
                            target_names, required_fields) -> None:
-    if (body_info is None or body_info.slot_count != BODY_SLOTS
-            or len(body_info.joint_names) != BODY_SLOTS or len(body_info.joints) != BODY_SLOTS
-            or len(set(body_info.joint_names)) != BODY_SLOTS
-            or any(cap.body_index != i for i, cap in enumerate(body_info.joints))):
+    if body_info is None or not body_info.supports_joint_space(joint_space):
         raise InvalidCommandError('validated BodyInfo is required before publish')
+    roster_info = body_info.motor_joints if joint_space == JointSpace.MOTOR else body_info.virtual_joints
+    if len(command.joints) != len(roster_info):
+        raise InvalidCommandError('BodyCmd joint count differs from BodyInfo')
+    names = tuple(joint.name for joint in roster_info)
+    if len(set(names)) != len(names) or any(cap.index != i for i, cap in enumerate(roster_info)):
+        raise InvalidCommandError('BodyInfo joint roster is invalid')
     if (not isinstance(target_names, tuple) or not target_names
             or any(not isinstance(name, str) or not name for name in target_names)
             or len(set(target_names)) != len(target_names)):
@@ -1014,11 +1050,11 @@ def _validate_body_targets(command: BodyCmd, body_info: BodyInfo | None,
         raise InvalidCommandError('BodyCmd required fields must be explicitly declared')
     if required_fields & _BODY_FIELD_KP and not required_fields & _BODY_FIELD_Q:
         raise InvalidCommandError('position gain requires the declared position field')
-    roster = {name: i for i, name in enumerate(body_info.joint_names)}
+    roster = {name: i for i, name in enumerate(names)}
     if any(name not in roster for name in target_names):
         raise InvalidCommandError('BodyCmd target is not in the confirmed roster')
     slots = frozenset(roster[name] for name in target_names)
-    unavailable = [body_info.joint_names[i] for i in slots if body_info.joints[i].is_mock]
+    unavailable = [names[i] for i in slots if roster_info[i].is_mock]
     if unavailable:
         raise InvalidCommandError('BodyCmd targets unavailable: ' + ', '.join(unavailable))
     fields = ('q', 'dq', 'tau', 'kp', 'kd')
@@ -1027,8 +1063,8 @@ def _validate_body_targets(command: BodyCmd, body_info: BodyInfo | None,
             if any(getattr(joint, name) != 0.0 for name in fields):
                 raise InvalidCommandError(f'BodyCmd non-target padding is not neutral: {i}')
             continue
-        cap = body_info.joints[i]
-        if cap.supported_fields & required_fields != required_fields:
+        limits = roster_info[i].limits
+        if limits is None or limits.supported_fields & required_fields != required_fields:
             raise InvalidCommandError(f'BodyCmd target capability unavailable: {i}')
         # Robot EXTERNAL owns device ranges; only field declaration is checked here.
         for bit, name in enumerate(fields):
@@ -1041,14 +1077,15 @@ def _validate_body_targets(command: BodyCmd, body_info: BodyInfo | None,
 def _validate_command(command: BodyCmd) -> None:
     if not isinstance(command, BodyCmd):
         raise InvalidCommandError("command must be a BodyCmd")
-    if not isinstance(command.joints, tuple) or len(command.joints) != BODY_SLOTS:
-        raise InvalidCommandError("joints must be a 31-slot tuple")
+    if not isinstance(command.joints, tuple) or not 1 <= len(command.joints) <= MAX_BODY_JOINTS:
+        raise InvalidCommandError("joints must be a bounded nonempty tuple")
     if command.action != BodyCmdAction.EXTERNAL:
         raise InvalidCommandError("ExternalController requires EXTERNAL action")
-    if (type(command.protocol_version) is not int or command.protocol_version not in
-            (BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION)):
-        raise InvalidCommandError("EXTERNAL BodyCmd requires protocol version 3 (PR) or 4 (motor AB)")
-    for name in ('input_state_id', 'input_state_ts_real_us', 'ts_client_created_us'):
+    if type(command.protocol_version) is not int or command.protocol_version != BODY_CMD_PROTOCOL_VERSION:
+        raise InvalidCommandError("EXTERNAL BodyCmd requires protocol version 6")
+    if type(command.infer_duration_us) is not int or not 0 <= command.infer_duration_us < 2**32:
+        raise InvalidCommandError("infer_duration_us must be a uint32")
+    for name in ('input_state_id', 'input_state_ts_us', 'ts_client_created_us'):
         value = getattr(command, name)
         if name == 'ts_client_created_us':
             value = value or 0  # _publish fills unset creation times.
@@ -1059,8 +1096,8 @@ def _validate_command(command: BodyCmd) -> None:
         if not 0 <= value < 2**64:
             raise InvalidCommandError(f"{name} must be a uint64")
     for index, motor in enumerate(command.joints):
-        if not isinstance(motor, BodyJointCmd):
-            raise InvalidCommandError(f"joints[{index}] must be a BodyJointCmd")
+        if not isinstance(motor, JointCmd):
+            raise InvalidCommandError(f"joints[{index}] must be a JointCmd")
         for field in ("q", "dq", "tau", "kp", "kd"):
             value = getattr(motor, field)
             if isinstance(value, bool) or not isinstance(value, (int, float)):

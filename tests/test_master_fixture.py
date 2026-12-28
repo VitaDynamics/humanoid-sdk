@@ -6,7 +6,6 @@ This is a source-fixture comparison, not a robot-captured golden.
 from pathlib import Path
 import json
 import struct
-from types import SimpleNamespace as NS
 import unittest
 
 from examples.teleop_policy.teleop_policy import Policy
@@ -26,9 +25,10 @@ class ExistingMasterFixture(unittest.TestCase):
         policy.default=tuple(default)
         policy.previous_actions=(.25,)*12
         by_name={name:(q[i],dq[i]) for i,name in enumerate(policy.names)}
-        for name,motor in zip(body.joint_names,state.joints):
+        for name,motor in zip(body.virtual_joint_names,state.virtual_joints):
             if name in by_name:motor.q,motor.dq=by_name[name]
-        state.imu_states[1].state=NS(quaternion=(1.,0.,0.,0.),gyroscope=(.1,-.2,.3))
+        state.imu_states[1].quaternion=(1.,0.,0.,0.)
+        state.imu_states[1].gyroscope=(.1,-.2,.3)
         obs=policy.observation(state,body,(.4,-.2,.6,.855),'HIP')
         values=[.4,-.2,.6,.855,.1,-.2,.3,0.,0.,-1.]
         values += [q[i]-default[i] for i in range(30)] + dq + [.25]*12

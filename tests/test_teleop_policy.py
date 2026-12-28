@@ -30,20 +30,23 @@ NAMES = (
 
 
 def fixture():
-    body = NS(slot_count=31,joint_names=NAMES,
-              joints=tuple(NS(body_index=i, is_mock=n=='waist_roll_joint', supported_fields=31,
-                              valid_limits=31, q_min=-3., q_max=3.) for i,n in enumerate(NAMES)))
-    motors = tuple(NS(error_code=0,
-                      q=float(i),dq=float(100+i)) for i,n in enumerate(NAMES))
+    limits = NS(supported_fields=31, valid_limits=31, q_min=-3., q_max=3.)
+    virtual = tuple(NS(index=i, name=n, is_mock=n=='waist_roll_joint', limits=limits)
+                    for i,n in enumerate(NAMES))
+    body = NS(virtual_joint_names=NAMES, virtual_joints=virtual,
+              motor_joints=tuple(j for j in virtual if not j.is_mock))
+    joints = tuple(NS(q=float(i), dq=float(100+i)) for i in range(len(NAMES)))
+    motors = tuple(NS(error_code=0) for _ in body.motor_joints)
     # TRUNK first and deliberately different, preventing accidental imu_states[0].
-    trunk = NS(location='TRUNK',state=NS(quaternion=(0,1,0,0),gyroscope=(9,9,9)),status=1)
-    hip = NS(location='HIP',state=NS(quaternion=(1,0,0,0),gyroscope=(1,2,3)),status=1)
-    state = NS(joints=motors,imu_states=(trunk,hip),attitude_valid=True,
-               state_id=987654321,ts_state_real_us=1792000000123456)
+    trunk = NS(location='TRUNK', quaternion=(0,1,0,0), gyroscope=(9,9,9), status=1)
+    hip = NS(location='HIP', quaternion=(1,0,0,0), gyroscope=(1,2,3), status=1)
+    state = NS(virtual_joints=joints, motor_joints=motors, imu_states=(trunk,hip),
+               hip_attitude_valid=True, virtual_joint_valid_mask=(1 << len(NAMES)) - 1,
+               state_id=987654321, ts_state_real_us=1792000000123456)
     return body,state
 
 
-API = NS(BodyJointCmd=dataclasses.make_dataclass('BodyJointCmd',[(k,float) for k in ('q','dq','tau','kp','kd')]),
+API = NS(JointCmd=dataclasses.make_dataclass('JointCmd',[(k,float) for k in ('q','dq','tau','kp','kd')]),
          BodyCmd=lambda **kwargs:NS(**kwargs),BodyCmdAction=NS(EXTERNAL='EXTERNAL_SYMBOLIC'),
          BodyImuLocation=NS(HIP='HIP'),ExternalPhase=NS(RUNNING='RUNNING',IDLE='IDLE'),
          ServiceStatus=NS(SUCCESS='SUCCESS_SYMBOLIC',PARTIAL_SUCCESS='PARTIAL_SUCCESS_SYMBOLIC',
@@ -57,15 +60,14 @@ class ObservationTests(unittest.TestCase):
 
     def test_required_leg_and_upper_mock_are_rejected_before_target_selection(self):
         self.assertEqual(len(self.policy.names), 30)
-        self.assertTrue(self.body.joints[14].is_mock)
+        self.assertTrue(self.body.virtual_joints[14].is_mock)
         self.assertEqual(len(self.policy.roster(self.body)), 31)
         for name in (self.policy.legs[0], self.policy.upper[-1]):
             with self.subTest(name=name):
-                joints = list(self.body.joints)
-                i = self.body.joint_names.index(name)
-                joints[i] = NS(body_index=i, is_mock=True, supported_fields=31, valid_limits=31,
-                               q_min=-3., q_max=3.)
-                changed = NS(slot_count=31, joint_names=self.body.joint_names, joints=tuple(joints))
+                joints = list(self.body.virtual_joints)
+                i = self.body.virtual_joint_names.index(name)
+                joints[i] = NS(**dict(vars(joints[i]), is_mock=True))
+                changed = NS(**dict(vars(self.body), virtual_joints=tuple(joints)))
                 with self.assertRaisesRegex(ValueError, 'unavailable'):
                     self.policy.roster(changed)
 
@@ -95,15 +97,15 @@ class ObservationTests(unittest.TestCase):
             def imu_states(self):
                 raise AssertionError('native policy must not construct IMU DTOs')
         arrays = Arrays()
-        arrays.q = np.asarray([j.q for j in self.state.joints], dtype=np.float32)
-        arrays.dq = np.asarray([j.dq for j in self.state.joints], dtype=np.float32)
-        arrays.error_code = np.zeros(31, dtype=np.uint32)
-        arrays.imu_values = np.zeros((2, 13), dtype=np.float32)
+        arrays.q = np.asarray([j.q for j in self.state.virtual_joints], dtype=np.float32)
+        arrays.dq = np.asarray([j.dq for j in self.state.virtual_joints], dtype=np.float32)
+        arrays.motor_error_code = np.zeros(30, dtype=np.uint32)
+        arrays.virtual_joint_valid_mask = self.state.virtual_joint_valid_mask
+        arrays.imu_values = np.zeros((2, 17), dtype=np.float32)
         arrays.imu_values[1, :7] = [1, 0, 0, 0, 1, 2, 3]
         arrays.imu_location = [BodyImuLocation.TRUNK, BodyImuLocation.HIP]
         arrays.imu_status = [1, 1]
-        arrays.imu_state_present = [1, 1]
-        arrays.attitude_valid = True
+        arrays.hip_attitude_valid = True
         command = (.25, -.5, .125, .75)
         expected = self.policy.observation(self.state, self.body, command, 'HIP')
         actual = Policy(METADATA, CONTRACT).observation(arrays, self.body, command, BodyImuLocation.HIP)
@@ -118,7 +120,7 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(obs[-12:],(.125,)*12)
 
     def test_projected_gravity_pitch_90_degrees(self):
-        self.state.imu_states[1].state.quaternion=(math.sqrt(.5),0,math.sqrt(.5),0)
+        self.state.imu_states[1].quaternion=(math.sqrt(.5),0,math.sqrt(.5),0)
         obs=self.policy.observation(self.state,self.body,(0,0,0,.75),'HIP')
         self.assertAlmostEqual(obs[7],1)
         self.assertAlmostEqual(obs[8],0)
@@ -135,14 +137,14 @@ class ObservationTests(unittest.TestCase):
             self.policy.observation(self.state,self.body,(0,0,0,.75),'HIP')
 
     def test_missing_joint_or_nan_rejected_but_roll_not_read(self):
-        self.state.joints[14].q=float('nan')
+        self.state.virtual_joints[14].q=float('nan')
         self.policy.observation(self.state,self.body,(0,0,0,.75),'HIP')
-        self.state.joints[20].error_code=20
+        self.state.motor_joints[20].error_code=20
         with self.assertRaises(ValueError):
             self.policy.observation(self.state,self.body,(0,0,0,.75),'HIP')
 
     def test_duplicate_or_unknown_roster_rejected(self):
-        self.body.joint_names=NAMES[:-1]+(NAMES[0],)
+        self.body.virtual_joint_names=NAMES[:-1]+(NAMES[0],)
         with self.assertRaises(ValueError):self.policy.roster(self.body)
 
     def test_31_output_metadata_decode_pd_and_roll_placeholder(self):
@@ -159,10 +161,10 @@ class ObservationTests(unittest.TestCase):
         self.assertIsNone(self.policy.limits)
         with self.assertRaisesRegex(ValueError, 'outside BodyInfo limit'):
             self.policy.targets([100]*12, self.body)
-        joints = tuple(NS(**(dict(vars(cap), q_min=-100., q_max=100.)
+        joints = tuple(NS(**(dict(vars(cap), limits=NS(**dict(vars(cap.limits), q_min=-100., q_max=100.)))
                               if name in self.policy.legs else vars(cap)))
-                       for name, cap in zip(self.body.joint_names, self.body.joints))
-        wide = NS(slot_count=31, joint_names=self.body.joint_names, joints=joints)
+                       for name, cap in zip(self.body.virtual_joint_names, self.body.virtual_joints))
+        wide = NS(**dict(vars(self.body), virtual_joints=joints))
         self.assertAlmostEqual(self.policy.targets([100]*12, wide)[0].q,24.8)
 
     def test_declared_clipping_and_leg_limits(self):
@@ -178,7 +180,7 @@ class ObservationTests(unittest.TestCase):
         cmd=bodycmd(API,self.policy.targets([0]*12,self.body),self.state,)
         self.assertEqual(cmd.action,'EXTERNAL_SYMBOLIC')
         self.assertEqual(cmd.input_state_id,987654321)
-        self.assertEqual(cmd.input_state_ts_real_us,1792000000123456)
+        self.assertEqual(cmd.input_state_ts_us,1792000000123456)
         self.assertEqual(len(cmd.joints),31)
         self.assertFalse(hasattr(cmd.joints[0],'mode'))
 
@@ -208,7 +210,7 @@ class LifecycleTests(unittest.TestCase):
     def run_case(self,mode,reply_status=API.ServiceStatus.PARTIAL_SUCCESS):
         body,state=fixture()
         # Ordinary synthetic stand values; no robot-captured evidence claimed.
-        for m in state.joints:m.q=0;m.dq=0
+        for m in state.virtual_joints:m.q=0;m.dq=0
         stop=threading.Event();events=[]
         status=NS(phase='RUNNING',current_action='EXTERNAL',generation=3,
                   client_id=9,control_id=13,reject_count=0)
@@ -253,7 +255,7 @@ class LifecycleTests(unittest.TestCase):
         commands, events = [], []
         status = NS(phase=api.ExternalPhase.RUNNING, current_action='EXTERNAL',
                     generation=3, client_id=9, control_id=13, reject_count=0)
-        targets = tuple(api.BodyJointCmd() for _ in range(31))
+        targets = tuple(api.JointCmd() for _ in range(31))
 
         class Controller:
             def get_robot_info(self, timeout):
@@ -266,7 +268,7 @@ class LifecycleTests(unittest.TestCase):
                 events.append('enter')
                 return status
             def publish(self, command, *, target_names, required_fields):
-                if target_names != tuple(n for n in body.joint_names if n != 'waist_roll_joint') or required_fields != 0x19:
+                if target_names != tuple(n for n in body.virtual_joint_names if n != 'waist_roll_joint') or required_fields != 0x19:
                     raise AssertionError('policy must declare its complete physical target scope and PD fields')
                 # Exercise the real controller guard at startup and both sides
                 # of the uint16 boundary, without transport or a real model.
@@ -280,7 +282,7 @@ class LifecycleTests(unittest.TestCase):
                 return NS(current_action='PASSIVE')
 
         class PolicyStub:
-            names = tuple(n for n in body.joint_names if n != 'waist_roll_joint')
+            names = tuple(n for n in body.virtual_joint_names if n != 'waist_roll_joint')
             contract = CONTRACT
             period = 0
             history = []
@@ -461,17 +463,18 @@ class ActualSdkDtoIntegration(unittest.TestCase):
         import flatbuffers
         import lowlevel.BodyCmd as command_module
         body, state = fixture()
-        capability = tuple(api.BodyJointCapability(i,api.BodySlotRole.ACTIVE,j.is_mock,
-                              j.supported_fields,j.valid_limits,-3.,3.,0.,0.,0.,0.,0.,0.,0.,0.)
-                           for i,j in enumerate(body.joints))
-        typed_body = api.BodyInfo(0,31,body.joint_names,capability,
-                                 tuple(api.BodyMotorIdentity('synthetic',i+1,i != 14) for i in range(31)))
-        motors = tuple(api.BodyJointState(q=m.q,dq=m.dq) for m in state.joints)
-        imus = tuple(api.BodyImuSample(getattr(api.BodyImuLocation,m.location),
-                         api.BodyImuState(m.state.quaternion,m.state.gyroscope,(0.,0.,9.81),(0.,0.,0.)),
-                         m.status) for m in state.imu_states)
-        typed_state = api.BodyState(state.state_id,motors,runtime_id=11,ts_state_real_us=state.ts_state_real_us,
-                                   attitude_valid=True,imu_states=imus)
+        from body_fixtures import named_roster, robot_info_reply
+        typed_body = named_roster(robot_info_reply(compact=True).info.body, NAMES)
+        virtual = tuple(api.VirtualJointState(j.q, j.dq) for j in state.virtual_joints)
+        motors = tuple(api.MotorJointState() for _ in typed_body.motor_joints)
+        zero = (0., 0., 0.)
+        imus = tuple(api.BodyImuState(
+            0, 0, 0, 0, m.quaternion, m.gyroscope, (0., 0., 9.81), zero, zero, 0.,
+            getattr(api.BodyImuLocation, m.location), m.status, api.BodySampleStatus.UNCONFIGURED)
+            for m in state.imu_states)
+        typed_state = api.BodyState(state.state_id, motors, virtual, runtime_id=11,
+                                   ts_state_real_us=state.ts_state_real_us, imu_states=imus,
+                                   virtual_joint_valid_mask=state.virtual_joint_valid_mask)
         policy = Policy(METADATA,CONTRACT)
         observation = policy.observation(typed_state,typed_body,(0.,0.,0.,.85),api.BodyImuLocation.HIP)
         self.assertEqual(len(observation),492)
@@ -485,4 +488,4 @@ class ActualSdkDtoIntegration(unittest.TestCase):
         self.assertEqual(view.JointsLength(),31)
         self.assertEqual(view.Joints(14).Q(),0.)
         self.assertEqual(view.InputStateId(),typed_state.state_id)
-        self.assertEqual(view.InputStateTsRealUs(),typed_state.ts_state_real_us)
+        self.assertEqual(view.InputStateTsUs(),typed_state.ts_state_real_us)

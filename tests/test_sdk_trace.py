@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from locomotion_aorta import (BodyCmd, BodyJointCmd, BodyState, ExternalController,
+from locomotion_aorta import (BodyCmd, JointCmd, BodyState, ExternalController,
     PullController, PullStateSource, InvalidCommandError, ControlOperation)
 from locomotion_aorta.end_effector import EndEffectorClient
 from locomotion_aorta.end_effector_types import SampleStream
@@ -21,7 +21,7 @@ from test_end_effector_client import Node, confirm_info
 from test_end_effector_codec import info_object, state_object, touch_object, target
 from test_examples import RecordingController, FakeClock, external_control
 from fake_transport import FakeTransport
-from body_fixtures import robot_info_reply, sample_motor, body_array_frame
+from body_fixtures import robot_info_reply, sample_motor, body_array_frame, sample_state
 
 
 class SdkTraceTests(unittest.TestCase):
@@ -92,7 +92,7 @@ class SdkTraceTests(unittest.TestCase):
         h, _ = self.harness()
         before = h.controller._next_external_sequence
         with self.assertRaises(InvalidCommandError):
-            h.controller.publish(BodyCmd((BodyJointCmd(),)), target_names=_BODY_TEST_TARGETS, required_fields=25)
+            h.controller.publish(BodyCmd((JointCmd(),)), target_names=_BODY_TEST_TARGETS, required_fields=25)
         self.assertEqual(h.controller._next_external_sequence, before)
         h.controller.close()
         rows, _ = self.records()
@@ -171,7 +171,7 @@ class SdkTraceTests(unittest.TestCase):
                 self.path = Path(self.temp.name) / (cls.__name__ + '.ftrace')
                 t = FakeTransport()
                 t.poll_control_status = lambda: None
-                state = body_array_frame(BodyState(44, tuple(sample_motor() for _ in range(31)), runtime_id=11))
+                state = body_array_frame(sample_state(44, tuple(sample_motor() for _ in range(31)), runtime_id=11))
                 t.wait_state = lambda timeout: state
                 with cls(_transport=t, trace_output=self.path) as c:
                     c.get_robot_info(.1)
@@ -288,7 +288,7 @@ class SdkTraceTests(unittest.TestCase):
         self.assertEqual(len(commands), c.command_count)
         self.assertGreater(len(commands), 0)
         self.assertEqual(c.calls.count('exit_external'), 1)
-        self.assertTrue(all(r['integers'][4] == sum(1 << i for i in range(31) if i != 14) for r in commands))
+        self.assertTrue(all(r['integers'][6] == sum(1 << i for i in range(31) if i != 14) for r in commands))
 
     def test_cli_only_passes_trace_configuration_to_controller(self):
         clock = FakeClock()
@@ -425,8 +425,10 @@ class SdkTraceTests(unittest.TestCase):
 
     def test_cold_info_keeps_unknown_ranges_without_extra_discovery_or_zero_fabrication(self):
         reply = robot_info_reply()
-        joint = replace(reply.info.body.joints[14], q_min=float('nan'), q_max=float('nan'))
-        body = replace(reply.info.body, joints=reply.info.body.joints[:14]+(joint,)+reply.info.body.joints[15:])
+        from body_fixtures import joint_with_limits
+        joint = joint_with_limits(reply.info.body.virtual_joints[0], valid_limits=0,
+                                  q_min=float('nan'), q_max=float('nan'))
+        body = replace(reply.info.body, virtual_joints=(joint,)+reply.info.body.virtual_joints[1:])
         reply = replace(reply, info=replace(reply.info, body=body))
         t = FakeTransport()
         with patch.object(t, 'get_robot_info', return_value=reply) as discover:
@@ -441,9 +443,9 @@ class SdkTraceTests(unittest.TestCase):
             data = b''.join(word.to_bytes(8, 'little') for word in words)
             raw[offset:offset+min(len(data),total-offset)] = data[:total-offset]
         info = json.loads(raw)
-        self.assertIsNone(info['value']['info']['body']['joints'][14]['q_min'])
-        self.assertEqual(info['value']['info']['body']['joints'][14]['valid_limits'], 0)
-        self.assertEqual(info['nonfinite']['.info.body.joints.14.q_min'], 'nan')
+        self.assertIsNone(info['value']['info']['body']['virtual_joints'][0]['limits']['q_min'])
+        self.assertEqual(info['value']['info']['body']['virtual_joints'][14]['limits']['valid_limits'], 0)
+        self.assertEqual(info['nonfinite']['.info.body.virtual_joints.0.limits.q_min'], 'nan')
 
     def test_capture_reentry_drops_observation_without_mutating_outer_publish(self):
         h, _ = self.harness()
@@ -632,12 +634,15 @@ class SdkTraceTests(unittest.TestCase):
                 raise AssertionError('Python array iteration')
             def __getitem__(self, _):
                 raise AssertionError('Python scalar indexing')
-        state = replace(state, q=values.view(BufferOnly), dq=state.dq.view(BufferOnly),
-                        tau_est=state.tau_est.view(BufferOnly), error_code=state.error_code.view(BufferOnly),
-                        joint_stamps_us=state.joint_stamps_us.view(BufferOnly))
+        state = replace(state, motor_q=values.view(BufferOnly), motor_dq=state.motor_dq.view(BufferOnly),
+                        motor_tau_est=state.motor_tau_est.view(BufferOnly),
+                        motor_error_code=state.motor_error_code.view(BufferOnly),
+                        motor_dt_acquired_hw_us=state.motor_dt_acquired_hw_us.view(BufferOnly),
+                        motor_dt_ingested_us=state.motor_dt_ingested_us.view(BufferOnly),
+                        motor_dt_assembled_us=state.motor_dt_assembled_us.view(BufferOnly))
         with Trace(self.path) as trace:
-            with patch.object(BodyStateArrays, 'joints', property(lambda _: (_ for _ in ()).throw(
-                    AssertionError('lazy joints materialized')))):
+            with patch.object(BodyStateArrays, 'motor_joints', property(lambda _: (_ for _ in ()).throw(
+                    AssertionError('lazy motor joints materialized')))):
                 trace.received('body', state)
                 values[0] = .75
                 trace.received('body', state)
@@ -645,9 +650,9 @@ class SdkTraceTests(unittest.TestCase):
         body = [r for r in rows if r['kind'] == Kind.BODY_FEEDBACK]
         self.assertEqual([r['values'][0] for r in body], [.125, .75])
         self.assertEqual([r['state_id'] for r in body], [91, 91])
-        self.assertEqual(body[0]['values'][-1], 0xfffffff9)
-        self.assertEqual(body[0]['times_us'][8:11], [0, 1000, 2000])
-        self.assertEqual(len(body[0]['validity']), 225)
+        self.assertEqual(body[0]['values'][4 * 31 - 1], 0xfffffff9)
+        self.assertEqual(body[0]['times_us'][9:12], [1200000, 1235567, 1236567])
+        self.assertEqual(len(body[0]['validity']), 7 * 31 + 9 + 3 * 31)
 
     def test_native_span_context_propagates_to_actual_body_publish(self):
         trace = Trace(self.path, stages=('planner', 'actor'))

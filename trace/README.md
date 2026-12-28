@@ -219,6 +219,11 @@ is incomplete. It creates no Aorta node or control publisher. Use distinct
 `--output` directories; do not infer target deadlines by subtracting independent
 p99 values or by accepting dropped records.
 
+Body v4 traces record physical motor columns and virtual joint columns separately.
+BodyCmd carries the negotiated joint space and Unix creation/send timestamps.
+BodyState application sightings use the policy and session keys together with
+the input-state ID, input timestamp, staging delta and inference duration.
+
 ## Offline HTML and MCAP
 
 After installing the matching wheel with its `trace` extra:

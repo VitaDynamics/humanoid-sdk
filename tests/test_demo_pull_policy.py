@@ -27,7 +27,7 @@ class TimedDemoTests(unittest.TestCase):
 
     def test_teleop_publish_failure_is_preserved_when_diagnostics_also_fail(self):
         body, state = fixture()
-        for joint in state.joints:
+        for joint in state.virtual_joints:
             joint.q = joint.dq = 0.
         status = NS(phase='RUNNING', current_action='EXTERNAL', generation=3,
                     client_id=9, control_id=13, reject_count=0)
@@ -80,7 +80,7 @@ class TimedDemoTests(unittest.TestCase):
 
     def test_teleop_50hz_logs_actual_keys_and_keeps_timer_with_400hz_state(self):
         body, state = fixture()
-        for joint in state.joints:
+        for joint in state.virtual_joints:
             joint.q = joint.dq = 0.
         clock, stop = FakeClock(), threading.Event()
         policy = teleop_policy.Policy(METADATA, CONTRACT)

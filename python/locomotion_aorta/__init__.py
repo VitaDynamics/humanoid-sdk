@@ -26,6 +26,9 @@ from .types import (
     ControlRequest,
     ControlStatus,
     ExternalPhase,
+    JointSpace,
+    JOINT_SPACE_BIT_VIRTUAL,
+    JOINT_SPACE_BIT_MOTOR,
 )
 
 __all__ = [
@@ -45,6 +48,9 @@ __all__ = [
     "ExternalControlTimeoutError",
     "ExternalController",
     "ExternalPhase",
+    "JointSpace",
+    "JOINT_SPACE_BIT_VIRTUAL",
+    "JOINT_SPACE_BIT_MOTOR",
     "InvalidCommandError",
     "BODY_STATE_TOPIC",
     "NotRunningError",
@@ -53,20 +59,20 @@ __all__ = [
 ]
 
 from .body_types import (
-    BODY_SLOTS, BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
-    BODY_STATE_PROTOCOL_VERSION, BodyJointCmd, BodyCmd, BodyCmdAction,
-    BodyState, BodyJointState, BodyImuState, BodyImuSample, BodyImuLocation,
-    BodySampleStatus, JointError, BodySlotRole, BodyJointCapability,
-    BodyMotorIdentity, BodyInfo, RobotInfo, EndEffectorCapability,
+    BODY_SLOTS, BODY_CMD_PROTOCOL_VERSION, BODY_STATE_PROTOCOL_VERSION,
+    ROBOT_INFO_PROTOCOL_VERSION, JointCmd, BodyCmd, BodyCmdAction, BodyState,
+    MotorJointState, VirtualJointState, BodyImuState, BodyImuLocation, BodySampleStatus,
+    JointError, JointLimitsSpec, MotorJointInfo, VirtualJointInfo,
+    ParallelMechanismInfo, BodyInfo, RobotInfo, EndEffectorCapability,
     GetRobotInfoResponse, ServiceStatus,
 )
 __all__ += [
-    "BODY_SLOTS", "BODY_CMD_PROTOCOL_VERSION", "BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION",
-    "BODY_STATE_PROTOCOL_VERSION", "BodyJointCmd", "BodyCmd", "BodyCmdAction",
-    "BodyState", "BodyJointState", "BodyImuState", "BodyImuSample", "BodyImuLocation",
-    "BodySampleStatus", "JointError", "BodySlotRole", "BodyJointCapability",
-    "BodyMotorIdentity", "BodyInfo", "RobotInfo", "EndEffectorCapability",
-    "GetRobotInfoResponse", "ServiceStatus",
+    "BODY_SLOTS", "BODY_CMD_PROTOCOL_VERSION", "BODY_STATE_PROTOCOL_VERSION",
+    "ROBOT_INFO_PROTOCOL_VERSION", "JointCmd", "BodyCmd", "BodyCmdAction", "BodyState",
+    "MotorJointState", "VirtualJointState", "BodyImuState", "BodyImuLocation",
+    "BodySampleStatus", "JointError", "JointLimitsSpec", "MotorJointInfo",
+    "VirtualJointInfo", "ParallelMechanismInfo", "BodyInfo", "RobotInfo",
+    "EndEffectorCapability", "GetRobotInfoResponse", "ServiceStatus",
 ]
 
 from .state import BodyStateSource, BodyStateSnapshot

@@ -34,14 +34,15 @@ def joy_statistics(reader):
 
 
 def frame_state(state_id):
-    from locomotion_aorta import BodyState, BodyJointState
-    return BodyState(state_id, (BodyJointState(),)*31, ts_state_real_us=1000)
+    from body_fixtures import sample_state
+    from locomotion_aorta import MotorJointState
+    return sample_state(state_id, (MotorJointState(),)*31, ts_state_real_us=1000)
 
 
 def running_status():
     from locomotion_aorta import ControlStatus, ExternalPhase
     return ControlStatus(status_seq=1, current_action='EXTERNAL', phase=ExternalPhase.RUNNING,
-                         generation=3, client_id=9, control_id=13)
+                         generation=3, client_id=9, control_id=13, active_joint_space=1)
 
 
 def policy_fixture():
@@ -76,16 +77,16 @@ class PolicyTest(unittest.TestCase):
 
     def test_fixed_body_target_missing_or_mock_is_not_filtered_out(self):
         from dataclasses import replace
-        from body_fixtures import robot_info_reply
-        body = replace(robot_info_reply().info.body, joint_names=tuple(self.policy.order))
-        joints = list(body.joints)
+        from body_fixtures import robot_info_reply, named_roster, joint_with_limits
+        body = named_roster(robot_info_reply().info.body, self.policy.order)
+        joints = list(body.virtual_joints)
         joints[29] = replace(joints[29], is_mock=True)
         with self.assertRaisesRegex(ValueError, 'unavailable'):
-            self.policy.bind_body_info(replace(body, joints=tuple(joints)))
-        names = list(body.joint_names)
+            self.policy.bind_body_info(replace(body, virtual_joints=tuple(joints)))
+        names = list(body.virtual_joint_names)
         names[29] = 'unrelated_joint'
         with self.assertRaisesRegex(ValueError, 'missing joints'):
-            self.policy.bind_body_info(replace(body, joint_names=tuple(names)))
+            self.policy.bind_body_info(named_roster(body, names))
 
     def test_asymmetric_joy_endpoints_and_no_lateral_motion(self):
         np.testing.assert_array_equal(self.policy.command((1., 1., 0., -1.)), [0.9, 0., -0.8])
@@ -141,16 +142,16 @@ class PolicyTest(unittest.TestCase):
 class LoggingTest(unittest.TestCase):
     def test_run_header_uses_the_bound_robot_roster(self):
         from dataclasses import replace
-        from body_fixtures import robot_info_reply
+        from body_fixtures import robot_info_reply, named_roster, joint_with_limits
         policy = policy_fixture()
         policy.inventory = dict(body_joint_names=policy.order,
                                 policy_to_body_slot=policy.policy_to_body,
                                 fixed_joints={})
         names = tuple(reversed(policy.order))
         reply = robot_info_reply()
-        body = replace(reply.info.body, joint_names=names, roster_version=1,
-                       joints=tuple(replace(cap, is_mock=False, supported_fields=31,
-                                            valid_limits=31) for cap in reply.info.body.joints))
+        available = tuple(joint_with_limits(replace(cap, is_mock=False), supported_fields=31,
+                                           valid_limits=31) for cap in reply.info.body.virtual_joints)
+        body = named_roster(reply.info.body, names, virtual_joints=available)
         transport, directions = Mock(), Mock()
         transport.get_robot_info.return_value = replace(reply, info=replace(reply.info, body=body))
         source = Mock()
@@ -321,8 +322,8 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_public_command_has_no_legacy_id(self):
-        from locomotion_aorta import BodyCmd, BodyJointCmd
-        command = BodyCmd((BodyJointCmd(),) * 31, session_id=2**63, sequence=2**64-1)
+        from locomotion_aorta import BodyCmd, JointCmd
+        command = BodyCmd((JointCmd(),) * 31, session_id=2**63, sequence=2**64-1)
         self.assertEqual((command.session_id, command.sequence), (2**63, 2**64-1))
         self.assertFalse(hasattr(command, 'cmd_id'))
 

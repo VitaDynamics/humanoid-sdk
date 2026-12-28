@@ -14,6 +14,7 @@ static_assert(FLATBUFFERS_VERSION_MAJOR == 25 &&
              "Non-compatible flatbuffers version included");
 
 #include "aorta_base_generated.h"
+#include "body_common_generated.h"
 
 namespace locomotion_sdk {
 
@@ -67,14 +68,14 @@ struct ControlRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_ACTION_NAME = 14,
     VT_CONTROL_ID = 16,
     VT_RUNTIME_ID = 18,
-    VT_LAYOUT_FINGERPRINT = 20
+    VT_LAYOUT_FINGERPRINT = 20,
+    VT_JOINT_SPACE = 22
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
     return GetPointer<const aorta::sys::AortaHeader *>(VT_AORTA_HEADER);
   }
-  /// Control wire revision4; missing0/old revisions cannot establish the numeric identity
-  /// contract.
+  /// Strict control wire revision 5; missing (0) or mismatched revisions are rejected.
   uint32_t protocol_version() const {
     return GetField<uint32_t>(VT_PROTOCOL_VERSION, 0);
   }
@@ -116,6 +117,11 @@ struct ControlRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint64_t layout_fingerprint() const {
     return GetField<uint64_t>(VT_LAYOUT_FINGERPRINT, 0);
   }
+  /// Session-immutable command joint space required (non-UNKNOWN) on PREPARE
+  /// and frozen for the session lifetime; optional/ignored on CANCEL.
+  lowlevel::JointSpace joint_space() const {
+    return static_cast<lowlevel::JointSpace>(GetField<uint8_t>(VT_JOINT_SPACE, 0));
+  }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -131,6 +137,7 @@ struct ControlRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint64_t>(verifier, VT_CONTROL_ID, 8) &&
            VerifyField<uint64_t>(verifier, VT_RUNTIME_ID, 8) &&
            VerifyField<uint64_t>(verifier, VT_LAYOUT_FINGERPRINT, 8) &&
+           VerifyField<uint8_t>(verifier, VT_JOINT_SPACE, 1) &&
            verifier.EndTable();
   }
 };
@@ -166,6 +173,9 @@ struct ControlRequestBuilder {
   void add_layout_fingerprint(uint64_t layout_fingerprint) {
     fbb_.AddElement<uint64_t>(ControlRequest::VT_LAYOUT_FINGERPRINT, layout_fingerprint, 0);
   }
+  void add_joint_space(lowlevel::JointSpace joint_space) {
+    fbb_.AddElement<uint8_t>(ControlRequest::VT_JOINT_SPACE, static_cast<uint8_t>(joint_space), 0);
+  }
   explicit ControlRequestBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -187,7 +197,8 @@ inline ::flatbuffers::Offset<ControlRequest> CreateControlRequest(
     ::flatbuffers::Offset<::flatbuffers::String> action_name = 0,
     uint64_t control_id = 0,
     uint64_t runtime_id = 0,
-    uint64_t layout_fingerprint = 0) {
+    uint64_t layout_fingerprint = 0,
+    lowlevel::JointSpace joint_space = lowlevel::JointSpace_UNKNOWN) {
   ControlRequestBuilder builder_(_fbb);
   builder_.add_layout_fingerprint(layout_fingerprint);
   builder_.add_runtime_id(runtime_id);
@@ -197,6 +208,7 @@ inline ::flatbuffers::Offset<ControlRequest> CreateControlRequest(
   builder_.add_request_id(request_id);
   builder_.add_protocol_version(protocol_version);
   builder_.add_aorta_header(aorta_header);
+  builder_.add_joint_space(joint_space);
   builder_.add_operation(operation);
   return builder_.Finish();
 }
@@ -211,7 +223,8 @@ inline ::flatbuffers::Offset<ControlRequest> CreateControlRequestDirect(
     const char *action_name = nullptr,
     uint64_t control_id = 0,
     uint64_t runtime_id = 0,
-    uint64_t layout_fingerprint = 0) {
+    uint64_t layout_fingerprint = 0,
+    lowlevel::JointSpace joint_space = lowlevel::JointSpace_UNKNOWN) {
   auto request_id__ = request_id ? _fbb.CreateString(request_id) : 0;
   auto action_name__ = action_name ? _fbb.CreateString(action_name) : 0;
   return locomotion_sdk::CreateControlRequest(
@@ -224,7 +237,8 @@ inline ::flatbuffers::Offset<ControlRequest> CreateControlRequestDirect(
       action_name__,
       control_id,
       runtime_id,
-      layout_fingerprint);
+      layout_fingerprint,
+      joint_space);
 }
 
 inline const locomotion_sdk::ControlRequest *GetControlRequest(const void *buf) {

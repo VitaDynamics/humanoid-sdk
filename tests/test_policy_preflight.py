@@ -25,9 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def body_info(names=ASAMPLE_BODY_JOINT_NAMES, unavailable=()):
-    return SimpleNamespace(joint_names=names, slot_count=len(names), roster_version=1,
-        joints=[SimpleNamespace(body_index=i, is_mock=name == 'waist_roll_joint' or name in unavailable,
-                                supported_fields=31, valid_limits=31, q_min=-3., q_max=3.)
+    return SimpleNamespace(virtual_joint_names=names, layout_fingerprint=1,
+        virtual_joints=[SimpleNamespace(index=i, name=name, is_mock=name == 'waist_roll_joint' or name in unavailable,
+                                limits=SimpleNamespace(supported_fields=31, valid_limits=31, q_min=-3., q_max=3.))
                 for i, name in enumerate(names)])
 
 

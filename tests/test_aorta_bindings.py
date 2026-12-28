@@ -13,7 +13,7 @@ from locomotion_aorta import (
     ControlOperation,
     ControlRequest,
     BodyCmd,
-    BodyJointCmd,
+    JointCmd,
 )
 
 
@@ -68,7 +68,7 @@ class AortaBindingContractTest(unittest.TestCase):
                     self.assertEqual(view.ClientId(), 9)
                     self.assertEqual(view.ControlId(), 13)
                     self.assertEqual(view.RuntimeId(), 11)
-                    self.assertEqual(view.ProtocolVersion(), 4)
+                    self.assertEqual(view.ProtocolVersion(), 5)
                     self.assertEqual(view.Operation(), list(ControlOperation).index(operation) + 1)
 
     def test_real_aorta_and_generated_control_bindings_are_available(self) -> None:
@@ -97,14 +97,14 @@ class AortaBindingContractTest(unittest.TestCase):
 
         required_accessors = {
             "lowlevel.BodyState": (
-                "ProtocolVersion", "RosterVersion", "StateId", "TsStateRealUs",
-                "TsStatePubUs", "TsConsumedUs", "AttitudeValid", "ImuStates",
-                "Joints", "AppliedSessionId", "AppliedSequence", "TsFirstOutputUs",
-                "RuntimeId", "TsControlUs", "AppliedKeyValid", "AssociationSourceType",
+                "ProtocolVersion", "StateId", "TsStateRealUs", "TsStatePubUs", "TsConsumedUs",
+                "ImuStates", "MotorJoints", "VirtualJoints", "VirtualJointValidMask",
+                "AppliedSessionId", "AppliedSequence", "TsFirstOutputUs", "RuntimeId",
+                "TsHwBaseUs", "AppliedPolicyId", "AppliedInputStateId",
             ),
             "lowlevel.BodyCmd": (
                 "Joints", "ProtocolVersion", "SessionId", "Sequence",
-                "InputStateId", "InputStateTsRealUs", "Action", "RootQuat",
+                "InputStateId", "InputStateTsUs", "Action", "RootQuat",
                 "RuntimeId", "ControlId", "TsClientCreatedUs", "TsClientSendUs",
             ),
             "lowlevel.BodyInfo": (
@@ -230,7 +230,7 @@ class AortaBindingContractTest(unittest.TestCase):
         request_view = bindings.control_request_module.ControlRequest.GetRootAs(
             builder.Output()
         )
-        self.assertEqual(request_view.ProtocolVersion(), 4)
+        self.assertEqual(request_view.ProtocolVersion(), 5)
         self.assertEqual(request_view.Operation(), 2)
         self.assertEqual(request_view.RequestId(), b"request-1")
         self.assertEqual(request_view.ClientId(), 9)
@@ -238,8 +238,8 @@ class AortaBindingContractTest(unittest.TestCase):
         self.assertEqual(request_view.RuntimeId(), 11)
 
         command = BodyCmd(
-            joints=tuple(BodyJointCmd(q=0.25, kp=30.0, kd=1.5) for _ in range(31)),
-            protocol_version=3,
+            joints=tuple(JointCmd(q=0.25, kp=30.0, kd=1.5) for _ in range(31)),
+            protocol_version=6,
             session_id=42,
             sequence=3,
             runtime_id=11,
@@ -252,7 +252,7 @@ class AortaBindingContractTest(unittest.TestCase):
         self.assertFalse(hasattr(command_view, 'CmdId'))
         self.assertEqual(command_view.JointsLength(), 31)
         self.assertAlmostEqual(command_view.Joints(0).Q(), 0.25)
-        self.assertEqual(command_view.ProtocolVersion(), 3)
+        self.assertEqual(command_view.ProtocolVersion(), 6)
         self.assertEqual(command_view.RuntimeId(), 11)
         self.assertEqual(command_view.ControlId(), 13)
         self.assertEqual(command_view.SessionId(), 42)
@@ -284,16 +284,16 @@ class AortaBindingContractTest(unittest.TestCase):
         payload, _ = make_state()
         state = transport_module.decode_body_state(module.BodyState.GetRootAs(payload))
         self.assertEqual(state.ts_state_real_us, 1_234_567)
-        self.assertEqual(len(state.joints), 31)
+        self.assertEqual(len(state.motor_joints), 31)
 
     def test_public_topic_constants_match_the_protocol(self) -> None:
-        self.assertEqual(BODY_STATE_TOPIC, "/sdk/foot_humanoid/body_state")
+        self.assertEqual(BODY_STATE_TOPIC, "/body_state")
         self.assertEqual(
-            CONTROL_REQUEST_TOPIC, "/sdk/foot_humanoid/control/request"
+            CONTROL_REQUEST_TOPIC, "/control/request"
         )
-        self.assertEqual(CONTROL_ACK_TOPIC, "/sdk/foot_humanoid/control/ack")
-        self.assertEqual(CONTROL_STATUS_TOPIC, "/sdk/foot_humanoid/control/status")
-        self.assertEqual(BODY_CMD_TOPIC, "/sdk/foot_humanoid/body_cmd")
+        self.assertEqual(CONTROL_ACK_TOPIC, "/control/ack")
+        self.assertEqual(CONTROL_STATUS_TOPIC, "/control/status")
+        self.assertEqual(BODY_CMD_TOPIC, "/body_cmd")
 
 
 if __name__ == "__main__":

@@ -14,20 +14,14 @@ static_assert(FLATBUFFERS_VERSION_MAJOR == 25 &&
              "Non-compatible flatbuffers version included");
 
 #include "aorta_base_generated.h"
-#include "body_common_generated.h"
-#include "humanoid_common_generated.h"
 
 namespace lowlevel {
 
-struct BodyJointState;
+struct MotorJointState;
+
+struct VirtualJointState;
 
 struct BodyImuState;
-
-struct BodyImuSample;
-struct BodyImuSampleBuilder;
-
-struct AnkleDualSpaceState;
-struct AnkleDualSpaceStateBuilder;
 
 struct BodyState;
 struct BodyStateBuilder;
@@ -80,6 +74,7 @@ inline const char *EnumNameBodySampleStatus(BodySampleStatus e) {
   return EnumNamesBodySampleStatus()[index];
 }
 
+/// Mounting locations: hip, chest (TRUNK), head. Append-only, never renumber.
 enum BodyImuLocation : uint8_t {
   BodyImuLocation_HIP = 0,
   BodyImuLocation_TRUNK = 1,
@@ -113,6 +108,8 @@ inline const char *EnumNameBodyImuLocation(BodyImuLocation e) {
   return EnumNamesBodyImuLocation()[index];
 }
 
+/// Unsigned 32-bit joint error codes (20 canonical codes); preserve unlisted
+/// values across the full uint32 domain without sign-extending or clamping to UNKNOWN.
 enum JointError : uint32_t {
   JointError_NONE = 0,
   JointError_OVER_VOLTAGE = 1,
@@ -190,126 +187,68 @@ inline const char *EnumNameJointError(JointError e) {
   }
 }
 
-/// Requested per-foot ankle control space reported in BodyState.ankles.
-enum AnkleRequestedMode : uint8_t {
-  AnkleRequestedMode_AB = 0,
-  AnkleRequestedMode_PR = 1,
-  AnkleRequestedMode_MIN = AnkleRequestedMode_AB,
-  AnkleRequestedMode_MAX = AnkleRequestedMode_PR
-};
-
-inline const AnkleRequestedMode (&EnumValuesAnkleRequestedMode())[2] {
-  static const AnkleRequestedMode values[] = {
-    AnkleRequestedMode_AB,
-    AnkleRequestedMode_PR
-  };
-  return values;
-}
-
-inline const char * const *EnumNamesAnkleRequestedMode() {
-  static const char * const names[3] = {
-    "AB",
-    "PR",
-    nullptr
-  };
-  return names;
-}
-
-inline const char *EnumNameAnkleRequestedMode(AnkleRequestedMode e) {
-  if (::flatbuffers::IsOutRange(e, AnkleRequestedMode_AB, AnkleRequestedMode_PR)) return "";
-  const size_t index = static_cast<size_t>(e);
-  return EnumNamesAnkleRequestedMode()[index];
-}
-
-/// Effective per-foot ankle control state reported in BodyState.ankles.
-enum AnkleControlState : uint8_t {
-  AnkleControlState_MOTOR_PD = 0,
-  AnkleControlState_VIRTUAL_PD = 1,
-  AnkleControlState_FALLBACK_NO_STATE = 2,
-  AnkleControlState_FALLBACK_STALE_STATE = 3,
-  AnkleControlState_FALLBACK_INVALID_STATE = 4,
-  AnkleControlState_RECOVERING_HYSTERESIS = 5,
-  AnkleControlState_BLENDING_TO_PR = 6,
-  AnkleControlState_BLENDING_TO_AB = 7,
-  AnkleControlState_MIN = AnkleControlState_MOTOR_PD,
-  AnkleControlState_MAX = AnkleControlState_BLENDING_TO_AB
-};
-
-inline const AnkleControlState (&EnumValuesAnkleControlState())[8] {
-  static const AnkleControlState values[] = {
-    AnkleControlState_MOTOR_PD,
-    AnkleControlState_VIRTUAL_PD,
-    AnkleControlState_FALLBACK_NO_STATE,
-    AnkleControlState_FALLBACK_STALE_STATE,
-    AnkleControlState_FALLBACK_INVALID_STATE,
-    AnkleControlState_RECOVERING_HYSTERESIS,
-    AnkleControlState_BLENDING_TO_PR,
-    AnkleControlState_BLENDING_TO_AB
-  };
-  return values;
-}
-
-inline const char * const *EnumNamesAnkleControlState() {
-  static const char * const names[9] = {
-    "MOTOR_PD",
-    "VIRTUAL_PD",
-    "FALLBACK_NO_STATE",
-    "FALLBACK_STALE_STATE",
-    "FALLBACK_INVALID_STATE",
-    "RECOVERING_HYSTERESIS",
-    "BLENDING_TO_PR",
-    "BLENDING_TO_AB",
-    nullptr
-  };
-  return names;
-}
-
-inline const char *EnumNameAnkleControlState(AnkleControlState e) {
-  if (::flatbuffers::IsOutRange(e, AnkleControlState_MOTOR_PD, AnkleControlState_BLENDING_TO_AB)) return "";
-  const size_t index = static_cast<size_t>(e);
-  return EnumNamesAnkleControlState()[index];
-}
-
-FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(8) BodyJointState FLATBUFFERS_FINAL_CLASS {
+/// Physical motor-space feedback record (36 bytes, align 4, zero internal pad, 1-byte tail pad).
+/// Ordered per BodyInfo.motor_joints.
+FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) MotorJointState FLATBUFFERS_FINAL_CLASS {
  private:
-  uint64_t ts_acquired_hw_us_;
-  uint64_t ts_ingested_us_;
-  uint64_t ts_assembled_us_;
+  int32_t dt_acquired_hw_us_;
+  int32_t dt_ingested_us_;
+  int32_t dt_assembled_us_;
   float q_;
   float dq_;
   float tau_est_;
   uint32_t error_code_;
+  int16_t temperature_deg_c_;
+  int16_t mos_temperature_deg_c_;
+  uint16_t voltage_10mv_;
+  uint8_t sample_status_;
+  int8_t padding0__;
 
  public:
-  BodyJointState()
-      : ts_acquired_hw_us_(0),
-        ts_ingested_us_(0),
-        ts_assembled_us_(0),
+  MotorJointState()
+      : dt_acquired_hw_us_(0),
+        dt_ingested_us_(0),
+        dt_assembled_us_(0),
         q_(0),
         dq_(0),
         tau_est_(0),
-        error_code_(0) {
+        error_code_(0),
+        temperature_deg_c_(0),
+        mos_temperature_deg_c_(0),
+        voltage_10mv_(0),
+        sample_status_(0),
+        padding0__(0) {
+    (void)padding0__;
   }
-  BodyJointState(uint64_t _ts_acquired_hw_us, uint64_t _ts_ingested_us, uint64_t _ts_assembled_us, float _q, float _dq, float _tau_est, lowlevel::JointError _error_code)
-      : ts_acquired_hw_us_(::flatbuffers::EndianScalar(_ts_acquired_hw_us)),
-        ts_ingested_us_(::flatbuffers::EndianScalar(_ts_ingested_us)),
-        ts_assembled_us_(::flatbuffers::EndianScalar(_ts_assembled_us)),
+  MotorJointState(int32_t _dt_acquired_hw_us, int32_t _dt_ingested_us, int32_t _dt_assembled_us, float _q, float _dq, float _tau_est, lowlevel::JointError _error_code, int16_t _temperature_deg_c, int16_t _mos_temperature_deg_c, uint16_t _voltage_10mv, lowlevel::BodySampleStatus _sample_status)
+      : dt_acquired_hw_us_(::flatbuffers::EndianScalar(_dt_acquired_hw_us)),
+        dt_ingested_us_(::flatbuffers::EndianScalar(_dt_ingested_us)),
+        dt_assembled_us_(::flatbuffers::EndianScalar(_dt_assembled_us)),
         q_(::flatbuffers::EndianScalar(_q)),
         dq_(::flatbuffers::EndianScalar(_dq)),
         tau_est_(::flatbuffers::EndianScalar(_tau_est)),
-        error_code_(::flatbuffers::EndianScalar(static_cast<uint32_t>(_error_code))) {
+        error_code_(::flatbuffers::EndianScalar(static_cast<uint32_t>(_error_code))),
+        temperature_deg_c_(::flatbuffers::EndianScalar(_temperature_deg_c)),
+        mos_temperature_deg_c_(::flatbuffers::EndianScalar(_mos_temperature_deg_c)),
+        voltage_10mv_(::flatbuffers::EndianScalar(_voltage_10mv)),
+        sample_status_(::flatbuffers::EndianScalar(static_cast<uint8_t>(_sample_status))),
+        padding0__(0) {
+    (void)padding0__;
   }
-  /// hardware clock, offline only; 0=unmeasured
-  uint64_t ts_acquired_hw_us() const {
-    return ::flatbuffers::EndianScalar(ts_acquired_hw_us_);
+  /// Hardware clock delta: ts_acquired_hw_us - BodyState.ts_hw_base_us (us);
+  /// INT32_MIN (-2147483648) means unobserved or out of int32 range.
+  int32_t dt_acquired_hw_us() const {
+    return ::flatbuffers::EndianScalar(dt_acquired_hw_us_);
   }
-  /// feedback receipt, robot-host Unix epoch us; 0=unobserved
-  uint64_t ts_ingested_us() const {
-    return ::flatbuffers::EndianScalar(ts_ingested_us_);
+  /// Robot-host clock delta: ts_ingested_us - BodyState.ts_state_real_us (us);
+  /// INT32_MIN (-2147483648) means unobserved or out of int32 range.
+  int32_t dt_ingested_us() const {
+    return ::flatbuffers::EndianScalar(dt_ingested_us_);
   }
-  /// snapshot assembly, robot-host Unix epoch us; 0=unobserved
-  uint64_t ts_assembled_us() const {
-    return ::flatbuffers::EndianScalar(ts_assembled_us_);
+  /// Robot-host clock delta: ts_assembled_us - BodyState.ts_state_real_us (us);
+  /// INT32_MIN (-2147483648) means unobserved or out of int32 range.
+  int32_t dt_assembled_us() const {
+    return ::flatbuffers::EndianScalar(dt_assembled_us_);
   }
   /// rad
   float q() const {
@@ -319,39 +258,156 @@ FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(8) BodyJointState FLATBUFFERS_FINAL_CLASS {
   float dq() const {
     return ::flatbuffers::EndianScalar(dq_);
   }
-  /// N*m, only when a genuine estimate exists
+  /// N*m
   float tau_est() const {
     return ::flatbuffers::EndianScalar(tau_est_);
   }
-  /// Full uint32 JointError from the priority rules above; valid zero is NONE, not a loss
-  /// counter.
+  /// Full uint32 JointError; valid zero is NONE, not a loss counter.
   lowlevel::JointError error_code() const {
     return static_cast<lowlevel::JointError>(::flatbuffers::EndianScalar(error_code_));
   }
+  /// Winding/motor temperature in deg C; -32768 means unreported.
+  int16_t temperature_deg_c() const {
+    return ::flatbuffers::EndianScalar(temperature_deg_c_);
+  }
+  /// Driver/MOSFET temperature in deg C; -32768 means unreported.
+  int16_t mos_temperature_deg_c() const {
+    return ::flatbuffers::EndianScalar(mos_temperature_deg_c_);
+  }
+  /// Bus voltage in 0.01 V units (0..655.34 V); 65535 (0xFFFF) means unreported.
+  uint16_t voltage_10mv() const {
+    return ::flatbuffers::EndianScalar(voltage_10mv_);
+  }
+  /// Sample validity status for this physical motor slot.
+  lowlevel::BodySampleStatus sample_status() const {
+    return static_cast<lowlevel::BodySampleStatus>(::flatbuffers::EndianScalar(sample_status_));
+  }
 };
-FLATBUFFERS_STRUCT_END(BodyJointState, 40);
+FLATBUFFERS_STRUCT_END(MotorJointState, 36);
 
-FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) BodyImuState FLATBUFFERS_FINAL_CLASS {
+/// Compact virtual/task-space joint state (12 bytes, align 4, zero padding).
+/// Ordered per BodyInfo.virtual_joints; validity is carried in
+/// BodyState.virtual_joint_valid_mask (bit i == 1 means valid).
+FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) VirtualJointState FLATBUFFERS_FINAL_CLASS {
  private:
+  float q_;
+  float dq_;
+  float tau_est_;
+
+ public:
+  VirtualJointState()
+      : q_(0),
+        dq_(0),
+        tau_est_(0) {
+  }
+  VirtualJointState(float _q, float _dq, float _tau_est)
+      : q_(::flatbuffers::EndianScalar(_q)),
+        dq_(::flatbuffers::EndianScalar(_dq)),
+        tau_est_(::flatbuffers::EndianScalar(_tau_est)) {
+  }
+  /// rad
+  float q() const {
+    return ::flatbuffers::EndianScalar(q_);
+  }
+  /// rad/s
+  float dq() const {
+    return ::flatbuffers::EndianScalar(dq_);
+  }
+  /// N*m
+  float tau_est() const {
+    return ::flatbuffers::EndianScalar(tau_est_);
+  }
+};
+FLATBUFFERS_STRUCT_END(VirtualJointState, 12);
+
+/// Flattened IMU feedback record (104 bytes, align 8, zero internal pad, 1-byte tail pad).
+/// Shared identically by BodyState.imu_states and standalone BodyImu topics.
+FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(8) BodyImuState FLATBUFFERS_FINAL_CLASS {
+ private:
+  uint64_t ts_sampled_us_;
+  uint64_t ts_acquired_hw_us_;
+  uint64_t ts_ingested_us_;
+  uint64_t ts_assembled_us_;
   float quaternion_[4];
   float gyroscope_[3];
   float accelerometer_[3];
   float rpy_[3];
+  float high_g_accelerometer_[3];
+  float temperature_deg_c_;
+  uint8_t location_;
+  uint8_t status_;
+  uint8_t high_g_status_;
+  int8_t padding0__;
 
  public:
   BodyImuState()
-      : quaternion_(),
+      : ts_sampled_us_(0),
+        ts_acquired_hw_us_(0),
+        ts_ingested_us_(0),
+        ts_assembled_us_(0),
+        quaternion_(),
         gyroscope_(),
         accelerometer_(),
-        rpy_() {
+        rpy_(),
+        high_g_accelerometer_(),
+        temperature_deg_c_(0),
+        location_(0),
+        status_(0),
+        high_g_status_(0),
+        padding0__(0) {
+    (void)padding0__;
   }
-  BodyImuState(::flatbuffers::span<const float, 4> _quaternion, ::flatbuffers::span<const float, 3> _gyroscope, ::flatbuffers::span<const float, 3> _accelerometer, ::flatbuffers::span<const float, 3> _rpy) {
+  BodyImuState(uint64_t _ts_sampled_us, uint64_t _ts_acquired_hw_us, uint64_t _ts_ingested_us, uint64_t _ts_assembled_us, float _temperature_deg_c, lowlevel::BodyImuLocation _location, lowlevel::BodySampleStatus _status, lowlevel::BodySampleStatus _high_g_status)
+      : ts_sampled_us_(::flatbuffers::EndianScalar(_ts_sampled_us)),
+        ts_acquired_hw_us_(::flatbuffers::EndianScalar(_ts_acquired_hw_us)),
+        ts_ingested_us_(::flatbuffers::EndianScalar(_ts_ingested_us)),
+        ts_assembled_us_(::flatbuffers::EndianScalar(_ts_assembled_us)),
+        quaternion_(),
+        gyroscope_(),
+        accelerometer_(),
+        rpy_(),
+        high_g_accelerometer_(),
+        temperature_deg_c_(::flatbuffers::EndianScalar(_temperature_deg_c)),
+        location_(::flatbuffers::EndianScalar(static_cast<uint8_t>(_location))),
+        status_(::flatbuffers::EndianScalar(static_cast<uint8_t>(_status))),
+        high_g_status_(::flatbuffers::EndianScalar(static_cast<uint8_t>(_high_g_status))),
+        padding0__(0) {
+    (void)padding0__;
+  }
+  BodyImuState(uint64_t _ts_sampled_us, uint64_t _ts_acquired_hw_us, uint64_t _ts_ingested_us, uint64_t _ts_assembled_us, ::flatbuffers::span<const float, 4> _quaternion, ::flatbuffers::span<const float, 3> _gyroscope, ::flatbuffers::span<const float, 3> _accelerometer, ::flatbuffers::span<const float, 3> _rpy, ::flatbuffers::span<const float, 3> _high_g_accelerometer, float _temperature_deg_c, lowlevel::BodyImuLocation _location, lowlevel::BodySampleStatus _status, lowlevel::BodySampleStatus _high_g_status)
+      : ts_sampled_us_(::flatbuffers::EndianScalar(_ts_sampled_us)),
+        ts_acquired_hw_us_(::flatbuffers::EndianScalar(_ts_acquired_hw_us)),
+        ts_ingested_us_(::flatbuffers::EndianScalar(_ts_ingested_us)),
+        ts_assembled_us_(::flatbuffers::EndianScalar(_ts_assembled_us)),
+        temperature_deg_c_(::flatbuffers::EndianScalar(_temperature_deg_c)),
+        location_(::flatbuffers::EndianScalar(static_cast<uint8_t>(_location))),
+        status_(::flatbuffers::EndianScalar(static_cast<uint8_t>(_status))),
+        high_g_status_(::flatbuffers::EndianScalar(static_cast<uint8_t>(_high_g_status))),
+        padding0__(0) {
     ::flatbuffers::CastToArray(quaternion_).CopyFromSpan(_quaternion);
     ::flatbuffers::CastToArray(gyroscope_).CopyFromSpan(_gyroscope);
     ::flatbuffers::CastToArray(accelerometer_).CopyFromSpan(_accelerometer);
     ::flatbuffers::CastToArray(rpy_).CopyFromSpan(_rpy);
+    ::flatbuffers::CastToArray(high_g_accelerometer_).CopyFromSpan(_high_g_accelerometer);
+    (void)padding0__;
   }
-  /// wxyz
+  /// Device-clock sample timestamp in us; 0 means unobserved.
+  uint64_t ts_sampled_us() const {
+    return ::flatbuffers::EndianScalar(ts_sampled_us_);
+  }
+  /// Acquisition-controller clock timestamp in us; 0 means unobserved.
+  uint64_t ts_acquired_hw_us() const {
+    return ::flatbuffers::EndianScalar(ts_acquired_hw_us_);
+  }
+  /// Feedback receipt in robot-host Unix epoch us; 0 means unobserved.
+  uint64_t ts_ingested_us() const {
+    return ::flatbuffers::EndianScalar(ts_ingested_us_);
+  }
+  /// Snapshot assembly in robot-host Unix epoch us; 0 means unobserved.
+  uint64_t ts_assembled_us() const {
+    return ::flatbuffers::EndianScalar(ts_assembled_us_);
+  }
+  /// wxyz; status, not zero storage, determines attitude usability.
   const ::flatbuffers::Array<float, 4> *quaternion() const {
     return &::flatbuffers::CastToArray(quaternion_);
   }
@@ -359,827 +415,153 @@ FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) BodyImuState FLATBUFFERS_FINAL_CLASS {
   const ::flatbuffers::Array<float, 3> *gyroscope() const {
     return &::flatbuffers::CastToArray(gyroscope_);
   }
-  /// m/s^2
+  /// body-frame low-G accelerometer in m/s^2
   const ::flatbuffers::Array<float, 3> *accelerometer() const {
     return &::flatbuffers::CastToArray(accelerometer_);
   }
-  /// deg, follows existing humanoid IMU contract
+  /// deg (roll, pitch, yaw)
   const ::flatbuffers::Array<float, 3> *rpy() const {
     return &::flatbuffers::CastToArray(rpy_);
   }
-};
-FLATBUFFERS_STRUCT_END(BodyImuState, 52);
-
-struct BodyImuSample FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
-  typedef BodyImuSampleBuilder Builder;
-  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
-    VT_TS_SAMPLED_US = 4,
-    VT_TS_ACQUIRED_HW_US = 6,
-    VT_TS_INGESTED_US = 8,
-    VT_TS_ASSEMBLED_US = 10,
-    VT_LOCATION = 12,
-    VT_STATE = 14,
-    VT_STATUS = 16
-  };
-  /// device-clock sample, us
-  uint64_t ts_sampled_us() const {
-    return GetField<uint64_t>(VT_TS_SAMPLED_US, 0);
+  /// body-frame independent high-G accelerometer in m/s^2; [NaN, NaN, NaN] when unavailable.
+  const ::flatbuffers::Array<float, 3> *high_g_accelerometer() const {
+    return &::flatbuffers::CastToArray(high_g_accelerometer_);
   }
-  /// acquisition-controller clock
-  uint64_t ts_acquired_hw_us() const {
-    return GetField<uint64_t>(VT_TS_ACQUIRED_HW_US, 0);
+  /// IMU sensor temperature in deg C; NaN means unreported.
+  float temperature_deg_c() const {
+    return ::flatbuffers::EndianScalar(temperature_deg_c_);
   }
-  /// feedback receipt, robot-host Unix epoch us; 0=unobserved
-  uint64_t ts_ingested_us() const {
-    return GetField<uint64_t>(VT_TS_INGESTED_US, 0);
-  }
-  /// snapshot assembly, robot-host Unix epoch us; 0=unobserved
-  uint64_t ts_assembled_us() const {
-    return GetField<uint64_t>(VT_TS_ASSEMBLED_US, 0);
-  }
-  /// Configured mounting location HIP/TRUNK/HEAD; array order alone does not identify the
-  /// hip.
+  /// Configured mounting location HIP/TRUNK/HEAD; array order alone does not identify hip.
   lowlevel::BodyImuLocation location() const {
-    return static_cast<lowlevel::BodyImuLocation>(GetField<uint8_t>(VT_LOCATION, 0));
+    return static_cast<lowlevel::BodyImuLocation>(::flatbuffers::EndianScalar(location_));
   }
-  /// Fixed quaternion/gyro/acceleration/rpy storage; status, not zero storage, determines
-  /// sample usability.
-  const lowlevel::BodyImuState *state() const {
-    return GetStruct<const lowlevel::BodyImuState *>(VT_STATE);
-  }
-  /// BodySampleStatus quality of this IMU sample; unknown or failed storage is not a valid
-  /// attitude.
+  /// Sample validity status for primary IMU state; unknown/failed storage is not valid attitude.
   lowlevel::BodySampleStatus status() const {
-    return static_cast<lowlevel::BodySampleStatus>(GetField<uint8_t>(VT_STATUS, 0));
+    return static_cast<lowlevel::BodySampleStatus>(::flatbuffers::EndianScalar(status_));
   }
-  template <bool B = false>
-  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
-    return VerifyTableStart(verifier) &&
-           VerifyField<uint64_t>(verifier, VT_TS_SAMPLED_US, 8) &&
-           VerifyField<uint64_t>(verifier, VT_TS_ACQUIRED_HW_US, 8) &&
-           VerifyField<uint64_t>(verifier, VT_TS_INGESTED_US, 8) &&
-           VerifyField<uint64_t>(verifier, VT_TS_ASSEMBLED_US, 8) &&
-           VerifyField<uint8_t>(verifier, VT_LOCATION, 1) &&
-           VerifyField<lowlevel::BodyImuState>(verifier, VT_STATE, 4) &&
-           VerifyField<uint8_t>(verifier, VT_STATUS, 1) &&
-           verifier.EndTable();
+  /// Sample validity status for high_g_accelerometer (UNCONFIGURED when lacking high-G channel).
+  lowlevel::BodySampleStatus high_g_status() const {
+    return static_cast<lowlevel::BodySampleStatus>(::flatbuffers::EndianScalar(high_g_status_));
   }
 };
-
-struct BodyImuSampleBuilder {
-  typedef BodyImuSample Table;
-  ::flatbuffers::FlatBufferBuilder &fbb_;
-  ::flatbuffers::uoffset_t start_;
-  void add_ts_sampled_us(uint64_t ts_sampled_us) {
-    fbb_.AddElement<uint64_t>(BodyImuSample::VT_TS_SAMPLED_US, ts_sampled_us, 0);
-  }
-  void add_ts_acquired_hw_us(uint64_t ts_acquired_hw_us) {
-    fbb_.AddElement<uint64_t>(BodyImuSample::VT_TS_ACQUIRED_HW_US, ts_acquired_hw_us, 0);
-  }
-  void add_ts_ingested_us(uint64_t ts_ingested_us) {
-    fbb_.AddElement<uint64_t>(BodyImuSample::VT_TS_INGESTED_US, ts_ingested_us, 0);
-  }
-  void add_ts_assembled_us(uint64_t ts_assembled_us) {
-    fbb_.AddElement<uint64_t>(BodyImuSample::VT_TS_ASSEMBLED_US, ts_assembled_us, 0);
-  }
-  void add_location(lowlevel::BodyImuLocation location) {
-    fbb_.AddElement<uint8_t>(BodyImuSample::VT_LOCATION, static_cast<uint8_t>(location), 0);
-  }
-  void add_state(const lowlevel::BodyImuState *state) {
-    fbb_.AddStruct(BodyImuSample::VT_STATE, state);
-  }
-  void add_status(lowlevel::BodySampleStatus status) {
-    fbb_.AddElement<uint8_t>(BodyImuSample::VT_STATUS, static_cast<uint8_t>(status), 0);
-  }
-  explicit BodyImuSampleBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
-        : fbb_(_fbb) {
-    start_ = fbb_.StartTable();
-  }
-  ::flatbuffers::Offset<BodyImuSample> Finish() {
-    const auto end = fbb_.EndTable(start_);
-    auto o = ::flatbuffers::Offset<BodyImuSample>(end);
-    return o;
-  }
-};
-
-inline ::flatbuffers::Offset<BodyImuSample> CreateBodyImuSample(
-    ::flatbuffers::FlatBufferBuilder &_fbb,
-    uint64_t ts_sampled_us = 0,
-    uint64_t ts_acquired_hw_us = 0,
-    uint64_t ts_ingested_us = 0,
-    uint64_t ts_assembled_us = 0,
-    lowlevel::BodyImuLocation location = lowlevel::BodyImuLocation_HIP,
-    const lowlevel::BodyImuState *state = nullptr,
-    lowlevel::BodySampleStatus status = lowlevel::BodySampleStatus_UNKNOWN) {
-  BodyImuSampleBuilder builder_(_fbb);
-  builder_.add_ts_assembled_us(ts_assembled_us);
-  builder_.add_ts_ingested_us(ts_ingested_us);
-  builder_.add_ts_acquired_hw_us(ts_acquired_hw_us);
-  builder_.add_ts_sampled_us(ts_sampled_us);
-  builder_.add_state(state);
-  builder_.add_status(status);
-  builder_.add_location(location);
-  return builder_.Finish();
-}
-
-/// Dual-space (AB motor + PR task) per-foot ankle feedback and applied command state.
-/// Ordered LEFT (index 0) then RIGHT (index 1) in BodyState.ankles.
-struct AnkleDualSpaceState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
-  typedef AnkleDualSpaceStateBuilder Builder;
-  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
-    VT_THETA_A = 4,
-    VT_THETA_B = 6,
-    VT_DTHETA_A = 8,
-    VT_DTHETA_B = 10,
-    VT_TAU_A = 12,
-    VT_TAU_B = 14,
-    VT_TAU_A_VALID = 16,
-    VT_TAU_B_VALID = 18,
-    VT_AB_TIMESTAMP_US = 20,
-    VT_AB_VALID = 22,
-    VT_AB_FRESH = 24,
-    VT_PITCH_Q = 26,
-    VT_ROLL_Q = 28,
-    VT_PITCH_DQ = 30,
-    VT_ROLL_DQ = 32,
-    VT_PITCH_TAU = 34,
-    VT_ROLL_TAU = 36,
-    VT_TAU_PR_VALID = 38,
-    VT_PR_TIMESTAMP_US = 40,
-    VT_PR_VALID = 42,
-    VT_PR_FRESH = 44,
-    VT_REQUESTED_MODE = 46,
-    VT_EFFECTIVE_STATE = 48,
-    VT_U_DES_A = 50,
-    VT_U_DES_B = 52,
-    VT_DU_DES_A = 54,
-    VT_DU_DES_B = 56,
-    VT_KP_SENT_A = 58,
-    VT_KP_SENT_B = 60,
-    VT_KD_SENT_A = 62,
-    VT_KD_SENT_B = 64,
-    VT_TAU_FF_SENT_A = 66,
-    VT_TAU_FF_SENT_B = 68,
-    VT_RECONSTRUCTED_CMD_TAU_A = 70,
-    VT_RECONSTRUCTED_CMD_TAU_B = 72,
-    VT_RECONSTRUCTED_CMD_TAU_VALID = 74,
-    VT_Q_OOB = 76,
-    VT_VELOCITY_GUARDED = 78,
-    VT_TORQUE_STOP_GUARDED = 80,
-    VT_RESIDUAL_SATURATED = 82,
-    VT_FEEDFORWARD_SATURATED = 84,
-    VT_TOTAL_TAU_CLAMPED = 86,
-    VT_HANDOVER_CONTINUITY_UNAVAILABLE = 88,
-    VT_HANDOVER_TRUNCATED = 90,
-    VT_EXECUTION_FAULT = 92,
-    VT_APPLIED_SESSION_ID = 94,
-    VT_APPLIED_SEQUENCE = 96,
-    VT_TS_FIRST_OUTPUT_US = 98,
-    VT_APPLIED_KEY_VALID = 100,
-    VT_ASSOCIATION_SOURCE_TYPE = 102,
-    VT_DPITCH_EXEC = 104,
-    VT_DROLL_EXEC = 106,
-    VT_HANDOVER_TORQUE_DELTA_A = 108,
-    VT_HANDOVER_TORQUE_DELTA_B = 110
-  };
-  float theta_a() const {
-    return GetField<float>(VT_THETA_A, 0.0f);
-  }
-  float theta_b() const {
-    return GetField<float>(VT_THETA_B, 0.0f);
-  }
-  float dtheta_a() const {
-    return GetField<float>(VT_DTHETA_A, 0.0f);
-  }
-  float dtheta_b() const {
-    return GetField<float>(VT_DTHETA_B, 0.0f);
-  }
-  float tau_a() const {
-    return GetField<float>(VT_TAU_A, 0.0f);
-  }
-  float tau_b() const {
-    return GetField<float>(VT_TAU_B, 0.0f);
-  }
-  bool tau_a_valid() const {
-    return GetField<uint8_t>(VT_TAU_A_VALID, 0) != 0;
-  }
-  bool tau_b_valid() const {
-    return GetField<uint8_t>(VT_TAU_B_VALID, 0) != 0;
-  }
-  uint64_t ab_timestamp_us() const {
-    return GetField<uint64_t>(VT_AB_TIMESTAMP_US, 0);
-  }
-  bool ab_valid() const {
-    return GetField<uint8_t>(VT_AB_VALID, 0) != 0;
-  }
-  bool ab_fresh() const {
-    return GetField<uint8_t>(VT_AB_FRESH, 0) != 0;
-  }
-  float pitch_q() const {
-    return GetField<float>(VT_PITCH_Q, 0.0f);
-  }
-  float roll_q() const {
-    return GetField<float>(VT_ROLL_Q, 0.0f);
-  }
-  float pitch_dq() const {
-    return GetField<float>(VT_PITCH_DQ, 0.0f);
-  }
-  float roll_dq() const {
-    return GetField<float>(VT_ROLL_DQ, 0.0f);
-  }
-  float pitch_tau() const {
-    return GetField<float>(VT_PITCH_TAU, 0.0f);
-  }
-  float roll_tau() const {
-    return GetField<float>(VT_ROLL_TAU, 0.0f);
-  }
-  bool tau_pr_valid() const {
-    return GetField<uint8_t>(VT_TAU_PR_VALID, 0) != 0;
-  }
-  uint64_t pr_timestamp_us() const {
-    return GetField<uint64_t>(VT_PR_TIMESTAMP_US, 0);
-  }
-  bool pr_valid() const {
-    return GetField<uint8_t>(VT_PR_VALID, 0) != 0;
-  }
-  bool pr_fresh() const {
-    return GetField<uint8_t>(VT_PR_FRESH, 0) != 0;
-  }
-  lowlevel::AnkleRequestedMode requested_mode() const {
-    return static_cast<lowlevel::AnkleRequestedMode>(GetField<uint8_t>(VT_REQUESTED_MODE, 0));
-  }
-  lowlevel::AnkleControlState effective_state() const {
-    return static_cast<lowlevel::AnkleControlState>(GetField<uint8_t>(VT_EFFECTIVE_STATE, 0));
-  }
-  float u_des_a() const {
-    return GetField<float>(VT_U_DES_A, 0.0f);
-  }
-  float u_des_b() const {
-    return GetField<float>(VT_U_DES_B, 0.0f);
-  }
-  float du_des_a() const {
-    return GetField<float>(VT_DU_DES_A, 0.0f);
-  }
-  float du_des_b() const {
-    return GetField<float>(VT_DU_DES_B, 0.0f);
-  }
-  float kp_sent_a() const {
-    return GetField<float>(VT_KP_SENT_A, 0.0f);
-  }
-  float kp_sent_b() const {
-    return GetField<float>(VT_KP_SENT_B, 0.0f);
-  }
-  float kd_sent_a() const {
-    return GetField<float>(VT_KD_SENT_A, 0.0f);
-  }
-  float kd_sent_b() const {
-    return GetField<float>(VT_KD_SENT_B, 0.0f);
-  }
-  float tau_ff_sent_a() const {
-    return GetField<float>(VT_TAU_FF_SENT_A, 0.0f);
-  }
-  float tau_ff_sent_b() const {
-    return GetField<float>(VT_TAU_FF_SENT_B, 0.0f);
-  }
-  float reconstructed_cmd_tau_a() const {
-    return GetField<float>(VT_RECONSTRUCTED_CMD_TAU_A, 0.0f);
-  }
-  float reconstructed_cmd_tau_b() const {
-    return GetField<float>(VT_RECONSTRUCTED_CMD_TAU_B, 0.0f);
-  }
-  bool reconstructed_cmd_tau_valid() const {
-    return GetField<uint8_t>(VT_RECONSTRUCTED_CMD_TAU_VALID, 0) != 0;
-  }
-  bool q_oob() const {
-    return GetField<uint8_t>(VT_Q_OOB, 0) != 0;
-  }
-  bool velocity_guarded() const {
-    return GetField<uint8_t>(VT_VELOCITY_GUARDED, 0) != 0;
-  }
-  bool torque_stop_guarded() const {
-    return GetField<uint8_t>(VT_TORQUE_STOP_GUARDED, 0) != 0;
-  }
-  bool residual_saturated() const {
-    return GetField<uint8_t>(VT_RESIDUAL_SATURATED, 0) != 0;
-  }
-  bool feedforward_saturated() const {
-    return GetField<uint8_t>(VT_FEEDFORWARD_SATURATED, 0) != 0;
-  }
-  bool total_tau_clamped() const {
-    return GetField<uint8_t>(VT_TOTAL_TAU_CLAMPED, 0) != 0;
-  }
-  bool handover_continuity_unavailable() const {
-    return GetField<uint8_t>(VT_HANDOVER_CONTINUITY_UNAVAILABLE, 0) != 0;
-  }
-  bool handover_truncated() const {
-    return GetField<uint8_t>(VT_HANDOVER_TRUNCATED, 0) != 0;
-  }
-  bool execution_fault() const {
-    return GetField<uint8_t>(VT_EXECUTION_FAULT, 0) != 0;
-  }
-  uint64_t applied_session_id() const {
-    return GetField<uint64_t>(VT_APPLIED_SESSION_ID, 0);
-  }
-  uint64_t applied_sequence() const {
-    return GetField<uint64_t>(VT_APPLIED_SEQUENCE, 0);
-  }
-  uint64_t ts_first_output_us() const {
-    return GetField<uint64_t>(VT_TS_FIRST_OUTPUT_US, 0);
-  }
-  bool applied_key_valid() const {
-    return GetField<uint8_t>(VT_APPLIED_KEY_VALID, 0) != 0;
-  }
-  uint8_t association_source_type() const {
-    return GetField<uint8_t>(VT_ASSOCIATION_SOURCE_TYPE, 0);
-  }
-  /// PR velocity reference used by this foot (rad/s). Online torque control uses
-  /// the request while the latest sample is valid, regardless of age. Position
-  /// control reports the projected reference. AB, reset and zero-output paths report zero.
-  double dpitch_exec() const {
-    return GetField<double>(VT_DPITCH_EXEC, 0.0);
-  }
-  double droll_exec() const {
-    return GetField<double>(VT_DROLL_EXEC, 0.0);
-  }
-  /// Sent minus requested handover entry torque (N m), zero outside entry.
-  double handover_torque_delta_a() const {
-    return GetField<double>(VT_HANDOVER_TORQUE_DELTA_A, 0.0);
-  }
-  double handover_torque_delta_b() const {
-    return GetField<double>(VT_HANDOVER_TORQUE_DELTA_B, 0.0);
-  }
-  template <bool B = false>
-  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
-    return VerifyTableStart(verifier) &&
-           VerifyField<float>(verifier, VT_THETA_A, 4) &&
-           VerifyField<float>(verifier, VT_THETA_B, 4) &&
-           VerifyField<float>(verifier, VT_DTHETA_A, 4) &&
-           VerifyField<float>(verifier, VT_DTHETA_B, 4) &&
-           VerifyField<float>(verifier, VT_TAU_A, 4) &&
-           VerifyField<float>(verifier, VT_TAU_B, 4) &&
-           VerifyField<uint8_t>(verifier, VT_TAU_A_VALID, 1) &&
-           VerifyField<uint8_t>(verifier, VT_TAU_B_VALID, 1) &&
-           VerifyField<uint64_t>(verifier, VT_AB_TIMESTAMP_US, 8) &&
-           VerifyField<uint8_t>(verifier, VT_AB_VALID, 1) &&
-           VerifyField<uint8_t>(verifier, VT_AB_FRESH, 1) &&
-           VerifyField<float>(verifier, VT_PITCH_Q, 4) &&
-           VerifyField<float>(verifier, VT_ROLL_Q, 4) &&
-           VerifyField<float>(verifier, VT_PITCH_DQ, 4) &&
-           VerifyField<float>(verifier, VT_ROLL_DQ, 4) &&
-           VerifyField<float>(verifier, VT_PITCH_TAU, 4) &&
-           VerifyField<float>(verifier, VT_ROLL_TAU, 4) &&
-           VerifyField<uint8_t>(verifier, VT_TAU_PR_VALID, 1) &&
-           VerifyField<uint64_t>(verifier, VT_PR_TIMESTAMP_US, 8) &&
-           VerifyField<uint8_t>(verifier, VT_PR_VALID, 1) &&
-           VerifyField<uint8_t>(verifier, VT_PR_FRESH, 1) &&
-           VerifyField<uint8_t>(verifier, VT_REQUESTED_MODE, 1) &&
-           VerifyField<uint8_t>(verifier, VT_EFFECTIVE_STATE, 1) &&
-           VerifyField<float>(verifier, VT_U_DES_A, 4) &&
-           VerifyField<float>(verifier, VT_U_DES_B, 4) &&
-           VerifyField<float>(verifier, VT_DU_DES_A, 4) &&
-           VerifyField<float>(verifier, VT_DU_DES_B, 4) &&
-           VerifyField<float>(verifier, VT_KP_SENT_A, 4) &&
-           VerifyField<float>(verifier, VT_KP_SENT_B, 4) &&
-           VerifyField<float>(verifier, VT_KD_SENT_A, 4) &&
-           VerifyField<float>(verifier, VT_KD_SENT_B, 4) &&
-           VerifyField<float>(verifier, VT_TAU_FF_SENT_A, 4) &&
-           VerifyField<float>(verifier, VT_TAU_FF_SENT_B, 4) &&
-           VerifyField<float>(verifier, VT_RECONSTRUCTED_CMD_TAU_A, 4) &&
-           VerifyField<float>(verifier, VT_RECONSTRUCTED_CMD_TAU_B, 4) &&
-           VerifyField<uint8_t>(verifier, VT_RECONSTRUCTED_CMD_TAU_VALID, 1) &&
-           VerifyField<uint8_t>(verifier, VT_Q_OOB, 1) &&
-           VerifyField<uint8_t>(verifier, VT_VELOCITY_GUARDED, 1) &&
-           VerifyField<uint8_t>(verifier, VT_TORQUE_STOP_GUARDED, 1) &&
-           VerifyField<uint8_t>(verifier, VT_RESIDUAL_SATURATED, 1) &&
-           VerifyField<uint8_t>(verifier, VT_FEEDFORWARD_SATURATED, 1) &&
-           VerifyField<uint8_t>(verifier, VT_TOTAL_TAU_CLAMPED, 1) &&
-           VerifyField<uint8_t>(verifier, VT_HANDOVER_CONTINUITY_UNAVAILABLE, 1) &&
-           VerifyField<uint8_t>(verifier, VT_HANDOVER_TRUNCATED, 1) &&
-           VerifyField<uint8_t>(verifier, VT_EXECUTION_FAULT, 1) &&
-           VerifyField<uint64_t>(verifier, VT_APPLIED_SESSION_ID, 8) &&
-           VerifyField<uint64_t>(verifier, VT_APPLIED_SEQUENCE, 8) &&
-           VerifyField<uint64_t>(verifier, VT_TS_FIRST_OUTPUT_US, 8) &&
-           VerifyField<uint8_t>(verifier, VT_APPLIED_KEY_VALID, 1) &&
-           VerifyField<uint8_t>(verifier, VT_ASSOCIATION_SOURCE_TYPE, 1) &&
-           VerifyField<double>(verifier, VT_DPITCH_EXEC, 8) &&
-           VerifyField<double>(verifier, VT_DROLL_EXEC, 8) &&
-           VerifyField<double>(verifier, VT_HANDOVER_TORQUE_DELTA_A, 8) &&
-           VerifyField<double>(verifier, VT_HANDOVER_TORQUE_DELTA_B, 8) &&
-           verifier.EndTable();
-  }
-};
-
-struct AnkleDualSpaceStateBuilder {
-  typedef AnkleDualSpaceState Table;
-  ::flatbuffers::FlatBufferBuilder &fbb_;
-  ::flatbuffers::uoffset_t start_;
-  void add_theta_a(float theta_a) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_THETA_A, theta_a, 0.0f);
-  }
-  void add_theta_b(float theta_b) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_THETA_B, theta_b, 0.0f);
-  }
-  void add_dtheta_a(float dtheta_a) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_DTHETA_A, dtheta_a, 0.0f);
-  }
-  void add_dtheta_b(float dtheta_b) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_DTHETA_B, dtheta_b, 0.0f);
-  }
-  void add_tau_a(float tau_a) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_TAU_A, tau_a, 0.0f);
-  }
-  void add_tau_b(float tau_b) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_TAU_B, tau_b, 0.0f);
-  }
-  void add_tau_a_valid(bool tau_a_valid) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TAU_A_VALID, static_cast<uint8_t>(tau_a_valid), 0);
-  }
-  void add_tau_b_valid(bool tau_b_valid) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TAU_B_VALID, static_cast<uint8_t>(tau_b_valid), 0);
-  }
-  void add_ab_timestamp_us(uint64_t ab_timestamp_us) {
-    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_AB_TIMESTAMP_US, ab_timestamp_us, 0);
-  }
-  void add_ab_valid(bool ab_valid) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_AB_VALID, static_cast<uint8_t>(ab_valid), 0);
-  }
-  void add_ab_fresh(bool ab_fresh) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_AB_FRESH, static_cast<uint8_t>(ab_fresh), 0);
-  }
-  void add_pitch_q(float pitch_q) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_PITCH_Q, pitch_q, 0.0f);
-  }
-  void add_roll_q(float roll_q) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_ROLL_Q, roll_q, 0.0f);
-  }
-  void add_pitch_dq(float pitch_dq) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_PITCH_DQ, pitch_dq, 0.0f);
-  }
-  void add_roll_dq(float roll_dq) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_ROLL_DQ, roll_dq, 0.0f);
-  }
-  void add_pitch_tau(float pitch_tau) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_PITCH_TAU, pitch_tau, 0.0f);
-  }
-  void add_roll_tau(float roll_tau) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_ROLL_TAU, roll_tau, 0.0f);
-  }
-  void add_tau_pr_valid(bool tau_pr_valid) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TAU_PR_VALID, static_cast<uint8_t>(tau_pr_valid), 0);
-  }
-  void add_pr_timestamp_us(uint64_t pr_timestamp_us) {
-    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_PR_TIMESTAMP_US, pr_timestamp_us, 0);
-  }
-  void add_pr_valid(bool pr_valid) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_PR_VALID, static_cast<uint8_t>(pr_valid), 0);
-  }
-  void add_pr_fresh(bool pr_fresh) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_PR_FRESH, static_cast<uint8_t>(pr_fresh), 0);
-  }
-  void add_requested_mode(lowlevel::AnkleRequestedMode requested_mode) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_REQUESTED_MODE, static_cast<uint8_t>(requested_mode), 0);
-  }
-  void add_effective_state(lowlevel::AnkleControlState effective_state) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_EFFECTIVE_STATE, static_cast<uint8_t>(effective_state), 0);
-  }
-  void add_u_des_a(float u_des_a) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_U_DES_A, u_des_a, 0.0f);
-  }
-  void add_u_des_b(float u_des_b) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_U_DES_B, u_des_b, 0.0f);
-  }
-  void add_du_des_a(float du_des_a) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_DU_DES_A, du_des_a, 0.0f);
-  }
-  void add_du_des_b(float du_des_b) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_DU_DES_B, du_des_b, 0.0f);
-  }
-  void add_kp_sent_a(float kp_sent_a) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_KP_SENT_A, kp_sent_a, 0.0f);
-  }
-  void add_kp_sent_b(float kp_sent_b) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_KP_SENT_B, kp_sent_b, 0.0f);
-  }
-  void add_kd_sent_a(float kd_sent_a) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_KD_SENT_A, kd_sent_a, 0.0f);
-  }
-  void add_kd_sent_b(float kd_sent_b) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_KD_SENT_B, kd_sent_b, 0.0f);
-  }
-  void add_tau_ff_sent_a(float tau_ff_sent_a) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_TAU_FF_SENT_A, tau_ff_sent_a, 0.0f);
-  }
-  void add_tau_ff_sent_b(float tau_ff_sent_b) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_TAU_FF_SENT_B, tau_ff_sent_b, 0.0f);
-  }
-  void add_reconstructed_cmd_tau_a(float reconstructed_cmd_tau_a) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_RECONSTRUCTED_CMD_TAU_A, reconstructed_cmd_tau_a, 0.0f);
-  }
-  void add_reconstructed_cmd_tau_b(float reconstructed_cmd_tau_b) {
-    fbb_.AddElement<float>(AnkleDualSpaceState::VT_RECONSTRUCTED_CMD_TAU_B, reconstructed_cmd_tau_b, 0.0f);
-  }
-  void add_reconstructed_cmd_tau_valid(bool reconstructed_cmd_tau_valid) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_RECONSTRUCTED_CMD_TAU_VALID, static_cast<uint8_t>(reconstructed_cmd_tau_valid), 0);
-  }
-  void add_q_oob(bool q_oob) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_Q_OOB, static_cast<uint8_t>(q_oob), 0);
-  }
-  void add_velocity_guarded(bool velocity_guarded) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_VELOCITY_GUARDED, static_cast<uint8_t>(velocity_guarded), 0);
-  }
-  void add_torque_stop_guarded(bool torque_stop_guarded) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TORQUE_STOP_GUARDED, static_cast<uint8_t>(torque_stop_guarded), 0);
-  }
-  void add_residual_saturated(bool residual_saturated) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_RESIDUAL_SATURATED, static_cast<uint8_t>(residual_saturated), 0);
-  }
-  void add_feedforward_saturated(bool feedforward_saturated) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_FEEDFORWARD_SATURATED, static_cast<uint8_t>(feedforward_saturated), 0);
-  }
-  void add_total_tau_clamped(bool total_tau_clamped) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_TOTAL_TAU_CLAMPED, static_cast<uint8_t>(total_tau_clamped), 0);
-  }
-  void add_handover_continuity_unavailable(bool handover_continuity_unavailable) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_HANDOVER_CONTINUITY_UNAVAILABLE, static_cast<uint8_t>(handover_continuity_unavailable), 0);
-  }
-  void add_handover_truncated(bool handover_truncated) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_HANDOVER_TRUNCATED, static_cast<uint8_t>(handover_truncated), 0);
-  }
-  void add_execution_fault(bool execution_fault) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_EXECUTION_FAULT, static_cast<uint8_t>(execution_fault), 0);
-  }
-  void add_applied_session_id(uint64_t applied_session_id) {
-    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_APPLIED_SESSION_ID, applied_session_id, 0);
-  }
-  void add_applied_sequence(uint64_t applied_sequence) {
-    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_APPLIED_SEQUENCE, applied_sequence, 0);
-  }
-  void add_ts_first_output_us(uint64_t ts_first_output_us) {
-    fbb_.AddElement<uint64_t>(AnkleDualSpaceState::VT_TS_FIRST_OUTPUT_US, ts_first_output_us, 0);
-  }
-  void add_applied_key_valid(bool applied_key_valid) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_APPLIED_KEY_VALID, static_cast<uint8_t>(applied_key_valid), 0);
-  }
-  void add_association_source_type(uint8_t association_source_type) {
-    fbb_.AddElement<uint8_t>(AnkleDualSpaceState::VT_ASSOCIATION_SOURCE_TYPE, association_source_type, 0);
-  }
-  void add_dpitch_exec(double dpitch_exec) {
-    fbb_.AddElement<double>(AnkleDualSpaceState::VT_DPITCH_EXEC, dpitch_exec, 0.0);
-  }
-  void add_droll_exec(double droll_exec) {
-    fbb_.AddElement<double>(AnkleDualSpaceState::VT_DROLL_EXEC, droll_exec, 0.0);
-  }
-  void add_handover_torque_delta_a(double handover_torque_delta_a) {
-    fbb_.AddElement<double>(AnkleDualSpaceState::VT_HANDOVER_TORQUE_DELTA_A, handover_torque_delta_a, 0.0);
-  }
-  void add_handover_torque_delta_b(double handover_torque_delta_b) {
-    fbb_.AddElement<double>(AnkleDualSpaceState::VT_HANDOVER_TORQUE_DELTA_B, handover_torque_delta_b, 0.0);
-  }
-  explicit AnkleDualSpaceStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
-        : fbb_(_fbb) {
-    start_ = fbb_.StartTable();
-  }
-  ::flatbuffers::Offset<AnkleDualSpaceState> Finish() {
-    const auto end = fbb_.EndTable(start_);
-    auto o = ::flatbuffers::Offset<AnkleDualSpaceState>(end);
-    return o;
-  }
-};
-
-inline ::flatbuffers::Offset<AnkleDualSpaceState> CreateAnkleDualSpaceState(
-    ::flatbuffers::FlatBufferBuilder &_fbb,
-    float theta_a = 0.0f,
-    float theta_b = 0.0f,
-    float dtheta_a = 0.0f,
-    float dtheta_b = 0.0f,
-    float tau_a = 0.0f,
-    float tau_b = 0.0f,
-    bool tau_a_valid = false,
-    bool tau_b_valid = false,
-    uint64_t ab_timestamp_us = 0,
-    bool ab_valid = false,
-    bool ab_fresh = false,
-    float pitch_q = 0.0f,
-    float roll_q = 0.0f,
-    float pitch_dq = 0.0f,
-    float roll_dq = 0.0f,
-    float pitch_tau = 0.0f,
-    float roll_tau = 0.0f,
-    bool tau_pr_valid = false,
-    uint64_t pr_timestamp_us = 0,
-    bool pr_valid = false,
-    bool pr_fresh = false,
-    lowlevel::AnkleRequestedMode requested_mode = lowlevel::AnkleRequestedMode_AB,
-    lowlevel::AnkleControlState effective_state = lowlevel::AnkleControlState_MOTOR_PD,
-    float u_des_a = 0.0f,
-    float u_des_b = 0.0f,
-    float du_des_a = 0.0f,
-    float du_des_b = 0.0f,
-    float kp_sent_a = 0.0f,
-    float kp_sent_b = 0.0f,
-    float kd_sent_a = 0.0f,
-    float kd_sent_b = 0.0f,
-    float tau_ff_sent_a = 0.0f,
-    float tau_ff_sent_b = 0.0f,
-    float reconstructed_cmd_tau_a = 0.0f,
-    float reconstructed_cmd_tau_b = 0.0f,
-    bool reconstructed_cmd_tau_valid = false,
-    bool q_oob = false,
-    bool velocity_guarded = false,
-    bool torque_stop_guarded = false,
-    bool residual_saturated = false,
-    bool feedforward_saturated = false,
-    bool total_tau_clamped = false,
-    bool handover_continuity_unavailable = false,
-    bool handover_truncated = false,
-    bool execution_fault = false,
-    uint64_t applied_session_id = 0,
-    uint64_t applied_sequence = 0,
-    uint64_t ts_first_output_us = 0,
-    bool applied_key_valid = false,
-    uint8_t association_source_type = 0,
-    double dpitch_exec = 0.0,
-    double droll_exec = 0.0,
-    double handover_torque_delta_a = 0.0,
-    double handover_torque_delta_b = 0.0) {
-  AnkleDualSpaceStateBuilder builder_(_fbb);
-  builder_.add_handover_torque_delta_b(handover_torque_delta_b);
-  builder_.add_handover_torque_delta_a(handover_torque_delta_a);
-  builder_.add_droll_exec(droll_exec);
-  builder_.add_dpitch_exec(dpitch_exec);
-  builder_.add_ts_first_output_us(ts_first_output_us);
-  builder_.add_applied_sequence(applied_sequence);
-  builder_.add_applied_session_id(applied_session_id);
-  builder_.add_pr_timestamp_us(pr_timestamp_us);
-  builder_.add_ab_timestamp_us(ab_timestamp_us);
-  builder_.add_reconstructed_cmd_tau_b(reconstructed_cmd_tau_b);
-  builder_.add_reconstructed_cmd_tau_a(reconstructed_cmd_tau_a);
-  builder_.add_tau_ff_sent_b(tau_ff_sent_b);
-  builder_.add_tau_ff_sent_a(tau_ff_sent_a);
-  builder_.add_kd_sent_b(kd_sent_b);
-  builder_.add_kd_sent_a(kd_sent_a);
-  builder_.add_kp_sent_b(kp_sent_b);
-  builder_.add_kp_sent_a(kp_sent_a);
-  builder_.add_du_des_b(du_des_b);
-  builder_.add_du_des_a(du_des_a);
-  builder_.add_u_des_b(u_des_b);
-  builder_.add_u_des_a(u_des_a);
-  builder_.add_roll_tau(roll_tau);
-  builder_.add_pitch_tau(pitch_tau);
-  builder_.add_roll_dq(roll_dq);
-  builder_.add_pitch_dq(pitch_dq);
-  builder_.add_roll_q(roll_q);
-  builder_.add_pitch_q(pitch_q);
-  builder_.add_tau_b(tau_b);
-  builder_.add_tau_a(tau_a);
-  builder_.add_dtheta_b(dtheta_b);
-  builder_.add_dtheta_a(dtheta_a);
-  builder_.add_theta_b(theta_b);
-  builder_.add_theta_a(theta_a);
-  builder_.add_association_source_type(association_source_type);
-  builder_.add_applied_key_valid(applied_key_valid);
-  builder_.add_execution_fault(execution_fault);
-  builder_.add_handover_truncated(handover_truncated);
-  builder_.add_handover_continuity_unavailable(handover_continuity_unavailable);
-  builder_.add_total_tau_clamped(total_tau_clamped);
-  builder_.add_feedforward_saturated(feedforward_saturated);
-  builder_.add_residual_saturated(residual_saturated);
-  builder_.add_torque_stop_guarded(torque_stop_guarded);
-  builder_.add_velocity_guarded(velocity_guarded);
-  builder_.add_q_oob(q_oob);
-  builder_.add_reconstructed_cmd_tau_valid(reconstructed_cmd_tau_valid);
-  builder_.add_effective_state(effective_state);
-  builder_.add_requested_mode(requested_mode);
-  builder_.add_pr_fresh(pr_fresh);
-  builder_.add_pr_valid(pr_valid);
-  builder_.add_tau_pr_valid(tau_pr_valid);
-  builder_.add_ab_fresh(ab_fresh);
-  builder_.add_ab_valid(ab_valid);
-  builder_.add_tau_b_valid(tau_b_valid);
-  builder_.add_tau_a_valid(tau_a_valid);
-  return builder_.Finish();
-}
+FLATBUFFERS_STRUCT_END(BodyImuState, 104);
 
 struct BodyState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef BodyStateBuilder Builder;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_AORTA_HEADER = 4,
     VT_PROTOCOL_VERSION = 6,
-    VT_ROSTER_VERSION = 8,
-    VT_STATE_ID = 10,
-    VT_TS_STATE_REAL_US = 12,
-    VT_TS_STATE_PUB_US = 14,
-    VT_TS_CONSUMED_US = 16,
-    VT_ATTITUDE_VALID = 18,
-    VT_IMU_STATES = 20,
-    VT_JOINTS = 22,
-    VT_APPLIED_SESSION_ID = 24,
-    VT_APPLIED_SEQUENCE = 26,
-    VT_TS_FIRST_OUTPUT_US = 28,
-    VT_RUNTIME_ID = 30,
-    VT_TS_CONTROL_US = 32,
-    VT_APPLIED_KEY_VALID = 34,
-    VT_ASSOCIATION_SOURCE_TYPE = 36,
-    VT_ANKLES = 38,
-    VT_WAIST = 40
+    VT_STATE_ID = 8,
+    VT_TS_STATE_REAL_US = 10,
+    VT_TS_STATE_PUB_US = 12,
+    VT_TS_CONSUMED_US = 14,
+    VT_IMU_STATES = 16,
+    VT_MOTOR_JOINTS = 18,
+    VT_APPLIED_SESSION_ID = 20,
+    VT_APPLIED_SEQUENCE = 22,
+    VT_TS_FIRST_OUTPUT_US = 24,
+    VT_RUNTIME_ID = 26,
+    VT_TS_HW_BASE_US = 28,
+    VT_APPLIED_POLICY_ID = 30,
+    VT_VIRTUAL_JOINTS = 32,
+    VT_VIRTUAL_JOINT_VALID_MASK = 34,
+    VT_APPLIED_INPUT_STATE_ID = 36,
+    VT_APPLIED_INPUT_STATE_TS_US = 38,
+    VT_APPLIED_POLICY_STAGE_DT_US = 40,
+    VT_APPLIED_INFER_DURATION_US = 42
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
     return GetPointer<const aorta::sys::AortaHeader *>(VT_AORTA_HEADER);
   }
-  /// producer2 legacy association; candidate3 extends association, default0 unknown
+  /// Strict wire revision 4; 0 means unspecified. Reject any mismatch.
   uint32_t protocol_version() const {
     return GetField<uint32_t>(VT_PROTOCOL_VERSION, 0);
   }
-  /// same release roster as BodyInfo
-  uint32_t roster_version() const {
-    return GetField<uint32_t>(VT_ROSTER_VERSION, 0);
-  }
-  /// full 64-bit monotonic sequence; never truncate in public messages
+  /// Full 64-bit monotonic state sequence; never truncate.
   uint64_t state_id() const {
     return GetField<uint64_t>(VT_STATE_ID, 0);
   }
-  /// real source snapshot time, robot-host Unix epoch us; 0=unobserved
+  /// Real source snapshot time, robot-host FastPTP Unix epoch us; 0=unobserved.
+  /// Also serves as base timestamp for MotorJointState.dt_ingested_us and dt_assembled_us.
   uint64_t ts_state_real_us() const {
     return GetField<uint64_t>(VT_TS_STATE_REAL_US, 0);
   }
-  /// publisher sample, robot-host Unix epoch us; 0=unobserved
+  /// Publisher timestamp, robot-host FastPTP Unix epoch us; 0=unobserved.
   uint64_t ts_state_pub_us() const {
     return GetField<uint64_t>(VT_TS_STATE_PUB_US, 0);
   }
-  /// actual locomotion consumption, robot-host Unix epoch us; 0=unobserved
+  /// Hardware-to-locomotion RX callback delivery timestamp (OnLowState capture, not control
+  /// loop or policy consumption), robot-host FastPTP Unix epoch us; 0=unobserved.
   uint64_t ts_consumed_us() const {
     return GetField<uint64_t>(VT_TS_CONSUMED_US, 0);
   }
-  /// Whether the legacy public attitude projection is usable; inspect each IMU status for its
-  /// own validity.
-  bool attitude_valid() const {
-    return GetField<uint8_t>(VT_ATTITUDE_VALID, 0) != 0;
+  /// Variable-length configured IMU set (1..N flattened 104-byte BodyImuState records);
+  /// primary attitude usability is indicated directly by the HIP entry having status == OK.
+  const ::flatbuffers::Vector<const lowlevel::BodyImuState *> *imu_states() const {
+    return GetPointer<const ::flatbuffers::Vector<const lowlevel::BodyImuState *> *>(VT_IMU_STATES);
   }
-  /// fixed configured set/order; every state object always present
-  const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::BodyImuSample>> *imu_states() const {
-    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::BodyImuSample>> *>(VT_IMU_STATES);
+  /// Physical motor-space states ordered per BodyInfo.motor_joints.
+  const ::flatbuffers::Vector<const lowlevel::MotorJointState *> *motor_joints() const {
+    return GetPointer<const ::flatbuffers::Vector<const lowlevel::MotorJointState *> *>(VT_MOTOR_JOINTS);
   }
-  /// exactly BodyInfo.slot_count per run (31 for this roster), including uninstalled14
-  const ::flatbuffers::Vector<const lowlevel::BodyJointState *> *joints() const {
-    return GetPointer<const ::flatbuffers::Vector<const lowlevel::BodyJointState *> *>(VT_JOINTS);
-  }
-  /// Protocol2: last successfully sent EXTERNAL output association, keyed by session/sequence.
-  /// Only EXTERNAL creates a nonzero association; its ingress rejects zero keys.
-  /// All-zero means no EXTERNAL command is affecting the applied output.
-  /// TRACKING output carries a zero association and clears all three only after
-  /// its first successful send/report. Before that, while paused or after a send
-  /// failure, retain the last successful EXTERNAL association. This is not gated
-  /// by the current action name at publication time.
-  /// Source session of the latched applied association; protocol2 EXTERNAL rules above,
-  /// protocol3 uses applied_key_valid/source_type.
+  /// Latched source session ID of the last successfully sent output; never gates cadence.
   uint64_t applied_session_id() const {
     return GetField<uint64_t>(VT_APPLIED_SESSION_ID, 0);
   }
-  /// Sequence paired with applied_session_id; a real initial zero key is meaningful only
-  /// under protocol3 validity/source rules.
+  /// Latched source sequence paired with applied_session_id.
   uint64_t applied_sequence() const {
     return GetField<uint64_t>(VT_APPLIED_SEQUENCE, 0);
   }
-  /// Robot-host Unix epoch us of the control cycle when interpolation alpha>0
-  /// first affects output; latched only after successful send. Not hardware
-  /// send-completion time. 0=unobserved; follows the successful-send latch above.
-  /// Latched first control-cycle effect in Vita epoch us under the successful-send rules
-  /// above; not physical TX completion.
+  /// Latched robot-host FastPTP Unix epoch us when the associated command first affected
+  /// output; 0=unobserved.
   uint64_t ts_first_output_us() const {
     return GetField<uint64_t>(VT_TS_FIRST_OUTPUT_US, 0);
   }
-  /// Protocol3 candidate: same-snapshot association across all command sources.
-  /// Retain ids0..12 and all legacy struct layouts/units. Do not infer validity
-  /// from nonzero keys: an initial TRACKING source can have a genuine zero key.
-  /// Same frozen robot startup identity as GetRobotInfo; never replace it with a control ID
-  /// or PID.
+  /// Frozen robot process startup identity shared with GetRobotInfo.
   uint64_t runtime_id() const {
     return GetField<uint64_t>(VT_RUNTIME_ID, 0);
   }
-  /// Vita control capture, shared with command echo
-  uint64_t ts_control_us() const {
-    return GetField<uint64_t>(VT_TS_CONTROL_US, 0);
+  /// Hardware-clock base timestamp (us) for MotorJointState.dt_acquired_hw_us; 0=unobserved.
+  uint64_t ts_hw_base_us() const {
+    return GetField<uint64_t>(VT_TS_HW_BASE_US, 0);
   }
-  /// Protocol3 applied-key association validity; key numeric zero alone does not mean absent
-  /// or invalid.
-  bool applied_key_valid() const {
-    return GetField<uint8_t>(VT_APPLIED_KEY_VALID, 0) != 0;
+  /// Latched active policy/action dictionary index into RobotInfo.BodyInfo.policies;
+  /// 0 means UNKNOWN ("" / no applied-command association), 1 is reserved for "EXTERNAL";
+  /// concrete onboard/external policies are registered at startup. Never gates cadence.
+  uint16_t applied_policy_id() const {
+    return GetField<uint16_t>(VT_APPLIED_POLICY_ID, 0);
   }
-  /// Protocol3 CommandSourceType for the actual associated output; not the current action
-  /// name at publication.
-  uint8_t association_source_type() const {
-    return GetField<uint8_t>(VT_ASSOCIATION_SOURCE_TYPE, 0);
+  /// Virtual/task-space states ordered per BodyInfo.virtual_joints; may be empty
+  /// on direct-drive robots.
+  const ::flatbuffers::Vector<const lowlevel::VirtualJointState *> *virtual_joints() const {
+    return GetPointer<const ::flatbuffers::Vector<const lowlevel::VirtualJointState *> *>(VT_VIRTUAL_JOINTS);
   }
-  /// Dual-space (AB + PR) per-foot ankle state, ordered LEFT then RIGHT.
-  /// Empty or omitted when no parallel ankle adapter is configured.
-  const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>> *ankles() const {
-    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>> *>(VT_ANKLES);
+  /// Per-virtual-joint validity bitmask (bit i corresponds to virtual_joints[i], up to 64 joints).
+  uint64_t virtual_joint_valid_mask() const {
+    return GetField<uint64_t>(VT_VIRTUAL_JOINT_VALID_MASK, 0);
   }
-  /// Dual-space (AB + PR) parallel waist state and applied command receipt;
-  /// omitted when no active parallel waist adapter is configured.
-  const lowlevel::AnkleDualSpaceState *waist() const {
-    return GetPointer<const lowlevel::AnkleDualSpaceState *>(VT_WAIST);
+  /// Latched full 64-bit BodyState.state_id consumed to compute the associated command
+  /// (BodyCmd.input_state_id for external control; input_body_sample.state_id for onboard policy);
+  /// never a truncated 16-bit counter; 0=unobserved.
+  uint64_t applied_input_state_id() const {
+    return GetField<uint64_t>(VT_APPLIED_INPUT_STATE_ID, 0);
+  }
+  /// Latched robot-host FastPTP input state timestamp (us) corresponding to
+  /// applied_input_state_id; 0=unobserved.
+  uint64_t applied_input_state_ts_us() const {
+    return GetField<uint64_t>(VT_APPLIED_INPUT_STATE_TS_US, 0);
+  }
+  /// Latched single-domain robot-host FastPTP delta
+  /// (ts_cmd_staged_us - applied_input_state_ts_us) in us (never subtract wall/client clocks);
+  /// INT32_MIN (-2147483648) means unobserved or out of int32 range.
+  int32_t applied_policy_stage_dt_us() const {
+    return GetField<int32_t>(VT_APPLIED_POLICY_STAGE_DT_US, (-2147483647 - 1));
+  }
+  /// Latched policy inference duration in us (echoed from BodyCmd.infer_duration_us
+  /// or onboard RL inference); 0=unobserved.
+  uint32_t applied_infer_duration_us() const {
+    return GetField<uint32_t>(VT_APPLIED_INFER_DURATION_US, 0);
   }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
@@ -1187,29 +569,27 @@ struct BodyState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyOffset(verifier, VT_AORTA_HEADER) &&
            verifier.VerifyTable(aorta_header()) &&
            VerifyField<uint32_t>(verifier, VT_PROTOCOL_VERSION, 4) &&
-           VerifyField<uint32_t>(verifier, VT_ROSTER_VERSION, 4) &&
            VerifyField<uint64_t>(verifier, VT_STATE_ID, 8) &&
            VerifyField<uint64_t>(verifier, VT_TS_STATE_REAL_US, 8) &&
            VerifyField<uint64_t>(verifier, VT_TS_STATE_PUB_US, 8) &&
            VerifyField<uint64_t>(verifier, VT_TS_CONSUMED_US, 8) &&
-           VerifyField<uint8_t>(verifier, VT_ATTITUDE_VALID, 1) &&
            VerifyOffset(verifier, VT_IMU_STATES) &&
            verifier.VerifyVector(imu_states()) &&
-           verifier.VerifyVectorOfTables(imu_states()) &&
-           VerifyOffset(verifier, VT_JOINTS) &&
-           verifier.VerifyVector(joints()) &&
+           VerifyOffset(verifier, VT_MOTOR_JOINTS) &&
+           verifier.VerifyVector(motor_joints()) &&
            VerifyField<uint64_t>(verifier, VT_APPLIED_SESSION_ID, 8) &&
            VerifyField<uint64_t>(verifier, VT_APPLIED_SEQUENCE, 8) &&
            VerifyField<uint64_t>(verifier, VT_TS_FIRST_OUTPUT_US, 8) &&
            VerifyField<uint64_t>(verifier, VT_RUNTIME_ID, 8) &&
-           VerifyField<uint64_t>(verifier, VT_TS_CONTROL_US, 8) &&
-           VerifyField<uint8_t>(verifier, VT_APPLIED_KEY_VALID, 1) &&
-           VerifyField<uint8_t>(verifier, VT_ASSOCIATION_SOURCE_TYPE, 1) &&
-           VerifyOffset(verifier, VT_ANKLES) &&
-           verifier.VerifyVector(ankles()) &&
-           verifier.VerifyVectorOfTables(ankles()) &&
-           VerifyOffset(verifier, VT_WAIST) &&
-           verifier.VerifyTable(waist()) &&
+           VerifyField<uint64_t>(verifier, VT_TS_HW_BASE_US, 8) &&
+           VerifyField<uint16_t>(verifier, VT_APPLIED_POLICY_ID, 2) &&
+           VerifyOffset(verifier, VT_VIRTUAL_JOINTS) &&
+           verifier.VerifyVector(virtual_joints()) &&
+           VerifyField<uint64_t>(verifier, VT_VIRTUAL_JOINT_VALID_MASK, 8) &&
+           VerifyField<uint64_t>(verifier, VT_APPLIED_INPUT_STATE_ID, 8) &&
+           VerifyField<uint64_t>(verifier, VT_APPLIED_INPUT_STATE_TS_US, 8) &&
+           VerifyField<int32_t>(verifier, VT_APPLIED_POLICY_STAGE_DT_US, 4) &&
+           VerifyField<uint32_t>(verifier, VT_APPLIED_INFER_DURATION_US, 4) &&
            verifier.EndTable();
   }
 };
@@ -1224,9 +604,6 @@ struct BodyStateBuilder {
   void add_protocol_version(uint32_t protocol_version) {
     fbb_.AddElement<uint32_t>(BodyState::VT_PROTOCOL_VERSION, protocol_version, 0);
   }
-  void add_roster_version(uint32_t roster_version) {
-    fbb_.AddElement<uint32_t>(BodyState::VT_ROSTER_VERSION, roster_version, 0);
-  }
   void add_state_id(uint64_t state_id) {
     fbb_.AddElement<uint64_t>(BodyState::VT_STATE_ID, state_id, 0);
   }
@@ -1239,14 +616,11 @@ struct BodyStateBuilder {
   void add_ts_consumed_us(uint64_t ts_consumed_us) {
     fbb_.AddElement<uint64_t>(BodyState::VT_TS_CONSUMED_US, ts_consumed_us, 0);
   }
-  void add_attitude_valid(bool attitude_valid) {
-    fbb_.AddElement<uint8_t>(BodyState::VT_ATTITUDE_VALID, static_cast<uint8_t>(attitude_valid), 0);
-  }
-  void add_imu_states(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::BodyImuSample>>> imu_states) {
+  void add_imu_states(::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::BodyImuState *>> imu_states) {
     fbb_.AddOffset(BodyState::VT_IMU_STATES, imu_states);
   }
-  void add_joints(::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::BodyJointState *>> joints) {
-    fbb_.AddOffset(BodyState::VT_JOINTS, joints);
+  void add_motor_joints(::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::MotorJointState *>> motor_joints) {
+    fbb_.AddOffset(BodyState::VT_MOTOR_JOINTS, motor_joints);
   }
   void add_applied_session_id(uint64_t applied_session_id) {
     fbb_.AddElement<uint64_t>(BodyState::VT_APPLIED_SESSION_ID, applied_session_id, 0);
@@ -1260,20 +634,29 @@ struct BodyStateBuilder {
   void add_runtime_id(uint64_t runtime_id) {
     fbb_.AddElement<uint64_t>(BodyState::VT_RUNTIME_ID, runtime_id, 0);
   }
-  void add_ts_control_us(uint64_t ts_control_us) {
-    fbb_.AddElement<uint64_t>(BodyState::VT_TS_CONTROL_US, ts_control_us, 0);
+  void add_ts_hw_base_us(uint64_t ts_hw_base_us) {
+    fbb_.AddElement<uint64_t>(BodyState::VT_TS_HW_BASE_US, ts_hw_base_us, 0);
   }
-  void add_applied_key_valid(bool applied_key_valid) {
-    fbb_.AddElement<uint8_t>(BodyState::VT_APPLIED_KEY_VALID, static_cast<uint8_t>(applied_key_valid), 0);
+  void add_applied_policy_id(uint16_t applied_policy_id) {
+    fbb_.AddElement<uint16_t>(BodyState::VT_APPLIED_POLICY_ID, applied_policy_id, 0);
   }
-  void add_association_source_type(uint8_t association_source_type) {
-    fbb_.AddElement<uint8_t>(BodyState::VT_ASSOCIATION_SOURCE_TYPE, association_source_type, 0);
+  void add_virtual_joints(::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::VirtualJointState *>> virtual_joints) {
+    fbb_.AddOffset(BodyState::VT_VIRTUAL_JOINTS, virtual_joints);
   }
-  void add_ankles(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>>> ankles) {
-    fbb_.AddOffset(BodyState::VT_ANKLES, ankles);
+  void add_virtual_joint_valid_mask(uint64_t virtual_joint_valid_mask) {
+    fbb_.AddElement<uint64_t>(BodyState::VT_VIRTUAL_JOINT_VALID_MASK, virtual_joint_valid_mask, 0);
   }
-  void add_waist(::flatbuffers::Offset<lowlevel::AnkleDualSpaceState> waist) {
-    fbb_.AddOffset(BodyState::VT_WAIST, waist);
+  void add_applied_input_state_id(uint64_t applied_input_state_id) {
+    fbb_.AddElement<uint64_t>(BodyState::VT_APPLIED_INPUT_STATE_ID, applied_input_state_id, 0);
+  }
+  void add_applied_input_state_ts_us(uint64_t applied_input_state_ts_us) {
+    fbb_.AddElement<uint64_t>(BodyState::VT_APPLIED_INPUT_STATE_TS_US, applied_input_state_ts_us, 0);
+  }
+  void add_applied_policy_stage_dt_us(int32_t applied_policy_stage_dt_us) {
+    fbb_.AddElement<int32_t>(BodyState::VT_APPLIED_POLICY_STAGE_DT_US, applied_policy_stage_dt_us, (-2147483647 - 1));
+  }
+  void add_applied_infer_duration_us(uint32_t applied_infer_duration_us) {
+    fbb_.AddElement<uint32_t>(BodyState::VT_APPLIED_INFER_DURATION_US, applied_infer_duration_us, 0);
   }
   explicit BodyStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
@@ -1290,25 +673,29 @@ inline ::flatbuffers::Offset<BodyState> CreateBodyState(
     ::flatbuffers::FlatBufferBuilder &_fbb,
     ::flatbuffers::Offset<aorta::sys::AortaHeader> aorta_header = 0,
     uint32_t protocol_version = 0,
-    uint32_t roster_version = 0,
     uint64_t state_id = 0,
     uint64_t ts_state_real_us = 0,
     uint64_t ts_state_pub_us = 0,
     uint64_t ts_consumed_us = 0,
-    bool attitude_valid = false,
-    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::BodyImuSample>>> imu_states = 0,
-    ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::BodyJointState *>> joints = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::BodyImuState *>> imu_states = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::MotorJointState *>> motor_joints = 0,
     uint64_t applied_session_id = 0,
     uint64_t applied_sequence = 0,
     uint64_t ts_first_output_us = 0,
     uint64_t runtime_id = 0,
-    uint64_t ts_control_us = 0,
-    bool applied_key_valid = false,
-    uint8_t association_source_type = 0,
-    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>>> ankles = 0,
-    ::flatbuffers::Offset<lowlevel::AnkleDualSpaceState> waist = 0) {
+    uint64_t ts_hw_base_us = 0,
+    uint16_t applied_policy_id = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<const lowlevel::VirtualJointState *>> virtual_joints = 0,
+    uint64_t virtual_joint_valid_mask = 0,
+    uint64_t applied_input_state_id = 0,
+    uint64_t applied_input_state_ts_us = 0,
+    int32_t applied_policy_stage_dt_us = (-2147483647 - 1),
+    uint32_t applied_infer_duration_us = 0) {
   BodyStateBuilder builder_(_fbb);
-  builder_.add_ts_control_us(ts_control_us);
+  builder_.add_applied_input_state_ts_us(applied_input_state_ts_us);
+  builder_.add_applied_input_state_id(applied_input_state_id);
+  builder_.add_virtual_joint_valid_mask(virtual_joint_valid_mask);
+  builder_.add_ts_hw_base_us(ts_hw_base_us);
   builder_.add_runtime_id(runtime_id);
   builder_.add_ts_first_output_us(ts_first_output_us);
   builder_.add_applied_sequence(applied_sequence);
@@ -1317,16 +704,14 @@ inline ::flatbuffers::Offset<BodyState> CreateBodyState(
   builder_.add_ts_state_pub_us(ts_state_pub_us);
   builder_.add_ts_state_real_us(ts_state_real_us);
   builder_.add_state_id(state_id);
-  builder_.add_waist(waist);
-  builder_.add_ankles(ankles);
-  builder_.add_joints(joints);
+  builder_.add_applied_infer_duration_us(applied_infer_duration_us);
+  builder_.add_applied_policy_stage_dt_us(applied_policy_stage_dt_us);
+  builder_.add_virtual_joints(virtual_joints);
+  builder_.add_motor_joints(motor_joints);
   builder_.add_imu_states(imu_states);
-  builder_.add_roster_version(roster_version);
   builder_.add_protocol_version(protocol_version);
   builder_.add_aorta_header(aorta_header);
-  builder_.add_association_source_type(association_source_type);
-  builder_.add_applied_key_valid(applied_key_valid);
-  builder_.add_attitude_valid(attitude_valid);
+  builder_.add_applied_policy_id(applied_policy_id);
   return builder_.Finish();
 }
 
@@ -1334,47 +719,49 @@ inline ::flatbuffers::Offset<BodyState> CreateBodyStateDirect(
     ::flatbuffers::FlatBufferBuilder &_fbb,
     ::flatbuffers::Offset<aorta::sys::AortaHeader> aorta_header = 0,
     uint32_t protocol_version = 0,
-    uint32_t roster_version = 0,
     uint64_t state_id = 0,
     uint64_t ts_state_real_us = 0,
     uint64_t ts_state_pub_us = 0,
     uint64_t ts_consumed_us = 0,
-    bool attitude_valid = false,
-    const std::vector<::flatbuffers::Offset<lowlevel::BodyImuSample>> *imu_states = nullptr,
-    const std::vector<lowlevel::BodyJointState> *joints = nullptr,
+    const std::vector<lowlevel::BodyImuState> *imu_states = nullptr,
+    const std::vector<lowlevel::MotorJointState> *motor_joints = nullptr,
     uint64_t applied_session_id = 0,
     uint64_t applied_sequence = 0,
     uint64_t ts_first_output_us = 0,
     uint64_t runtime_id = 0,
-    uint64_t ts_control_us = 0,
-    bool applied_key_valid = false,
-    uint8_t association_source_type = 0,
-    const std::vector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>> *ankles = nullptr,
-    ::flatbuffers::Offset<lowlevel::AnkleDualSpaceState> waist = 0) {
-  auto imu_states__ = imu_states ? _fbb.CreateVector<::flatbuffers::Offset<lowlevel::BodyImuSample>>(*imu_states) : 0;
-  auto joints__ = joints ? _fbb.CreateVectorOfStructs<lowlevel::BodyJointState>(*joints) : 0;
-  auto ankles__ = ankles ? _fbb.CreateVector<::flatbuffers::Offset<lowlevel::AnkleDualSpaceState>>(*ankles) : 0;
+    uint64_t ts_hw_base_us = 0,
+    uint16_t applied_policy_id = 0,
+    const std::vector<lowlevel::VirtualJointState> *virtual_joints = nullptr,
+    uint64_t virtual_joint_valid_mask = 0,
+    uint64_t applied_input_state_id = 0,
+    uint64_t applied_input_state_ts_us = 0,
+    int32_t applied_policy_stage_dt_us = (-2147483647 - 1),
+    uint32_t applied_infer_duration_us = 0) {
+  auto imu_states__ = imu_states ? _fbb.CreateVectorOfStructs<lowlevel::BodyImuState>(*imu_states) : 0;
+  auto motor_joints__ = motor_joints ? _fbb.CreateVectorOfStructs<lowlevel::MotorJointState>(*motor_joints) : 0;
+  auto virtual_joints__ = virtual_joints ? _fbb.CreateVectorOfStructs<lowlevel::VirtualJointState>(*virtual_joints) : 0;
   return lowlevel::CreateBodyState(
       _fbb,
       aorta_header,
       protocol_version,
-      roster_version,
       state_id,
       ts_state_real_us,
       ts_state_pub_us,
       ts_consumed_us,
-      attitude_valid,
       imu_states__,
-      joints__,
+      motor_joints__,
       applied_session_id,
       applied_sequence,
       ts_first_output_us,
       runtime_id,
-      ts_control_us,
-      applied_key_valid,
-      association_source_type,
-      ankles__,
-      waist);
+      ts_hw_base_us,
+      applied_policy_id,
+      virtual_joints__,
+      virtual_joint_valid_mask,
+      applied_input_state_id,
+      applied_input_state_ts_us,
+      applied_policy_stage_dt_us,
+      applied_infer_duration_us);
 }
 
 inline const lowlevel::BodyState *GetBodyState(const void *buf) {

@@ -29,10 +29,11 @@ struct ErrorInfoMsg;
 struct GetRobotInfoRequestMsg;
 struct GetRobotInfoResponseMsg;
 struct AortaHeaderMsg;
-struct AnkleFootCapabilityInfoMsg;
 struct BodyInfoMsg;
-struct BodyMotorIdentityMsg;
+struct MotorJointInfoMsg;
+struct ParallelMechanismInfoMsg;
 struct RobotInfoMsg;
+struct VirtualJointInfoMsg;
 struct EndEffectorCapabilityMsg;
 struct EndEffectorInfoMsg;
 struct TouchRegionInfoMsg;
@@ -72,67 +73,38 @@ struct AortaHeaderMsg {
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_AORTAHEADERMSG_DEFINED
 
-#ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ANKLEFOOTCAPABILITYINFOMSG_DEFINED
-#define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ANKLEFOOTCAPABILITYINFOMSG_DEFINED 1
-struct AnkleFootCapabilityInfoMsg {
-  std::optional<bool> active;
-  std::optional<bool> supports_ab;
-  std::optional<bool> supports_pr_damping;
-  std::optional<bool> supports_pr_position;
-  std::optional<bool> pr_roll_requires_positive_pitch_kp;
-  std::optional<float> motor_a_min;
-  std::optional<float> motor_a_max;
-  std::optional<float> motor_b_min;
-  std::optional<float> motor_b_max;
-  std::optional<float> pitch_min;
-  std::optional<float> pitch_max;
-  std::optional<float> roll_min;
-  std::optional<float> roll_max;
-  std::optional<float> ab_kp_max;
-  std::optional<float> ab_kd_max;
-  std::optional<float> ab_feedforward_common_scale_max;
-  std::optional<float> motor_tau_max;
-  std::optional<float> motor_qd_max;
-  std::optional<float> pr_kp_pitch_max;
-  std::optional<float> pr_kd_pitch_min;
-  std::optional<float> pr_kd_pitch_max;
-  std::optional<float> pr_kp_roll_max;
-  std::optional<float> pr_kd_roll_max;
-  std::optional<float> kd_motor_min_position;
-  std::optional<float> pr_damping_kd_max;
-  std::optional<float> residual_tau_max;
-  std::optional<float> feedforward_tau_max;
-  std::optional<bool> torque_lpf_enabled;
-  std::optional<float> torque_lpf_cutoff_rad_s;
-  std::optional<double> neutral_pitch_col_ss;
-  std::optional<double> neutral_roll_col_ss;
-  std::optional<bool> joint_torque_enforce_motor_tau_cap;
-  std::optional<bool> pr_box_radially_projected;
-};
-#endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ANKLEFOOTCAPABILITYINFOMSG_DEFINED
-
 #ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_BODYINFOMSG_DEFINED
 #define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_BODYINFOMSG_DEFINED 1
 struct BodyInfoMsg {
-  std::optional<std::uint32_t> roster_version;
-  std::optional<std::uint16_t> slot_count;
-  std::optional<std::vector<std::string>> joint_names;
-  std::optional<std::vector<::lowlevel::BodyJointCapability>> joints;
-  std::optional<std::vector<std::shared_ptr<BodyMotorIdentityMsg>>> motor_identities;
   std::optional<std::uint64_t> layout_fingerprint;
-  std::optional<std::vector<std::shared_ptr<AnkleFootCapabilityInfoMsg>>> ankle_capabilities;
-  std::optional<std::shared_ptr<AnkleFootCapabilityInfoMsg>> waist_capability;
+  std::optional<std::uint8_t> supported_joint_spaces;
+  std::optional<std::vector<std::shared_ptr<MotorJointInfoMsg>>> motor_joints;
+  std::optional<std::vector<std::shared_ptr<VirtualJointInfoMsg>>> virtual_joints;
+  std::optional<std::vector<std::shared_ptr<ParallelMechanismInfoMsg>>> parallel_mechanisms;
+  std::optional<std::vector<std::string>> policies;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_BODYINFOMSG_DEFINED
 
-#ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_BODYMOTORIDENTITYMSG_DEFINED
-#define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_BODYMOTORIDENTITYMSG_DEFINED 1
-struct BodyMotorIdentityMsg {
+#ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_MOTORJOINTINFOMSG_DEFINED
+#define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_MOTORJOINTINFOMSG_DEFINED 1
+struct MotorJointInfoMsg {
+  std::optional<std::uint16_t> index;
+  std::optional<std::string> name;
+  std::optional<bool> is_mock;
   std::optional<std::string> bus;
   std::optional<std::uint32_t> node_id;
-  std::optional<bool> present;
+  std::optional<::lowlevel::JointLimitsSpec> limits;
 };
-#endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_BODYMOTORIDENTITYMSG_DEFINED
+#endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_MOTORJOINTINFOMSG_DEFINED
+
+#ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_PARALLELMECHANISMINFOMSG_DEFINED
+#define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_PARALLELMECHANISMINFOMSG_DEFINED 1
+struct ParallelMechanismInfoMsg {
+  std::optional<std::string> name;
+  std::optional<std::vector<std::uint16_t>> motor_indices;
+  std::optional<std::vector<std::uint16_t>> virtual_indices;
+};
+#endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_PARALLELMECHANISMINFOMSG_DEFINED
 
 #ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ROBOTINFOMSG_DEFINED
 #define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ROBOTINFOMSG_DEFINED 1
@@ -143,6 +115,16 @@ struct RobotInfoMsg {
   std::optional<std::vector<std::shared_ptr<EndEffectorCapabilityMsg>>> end_effectors;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ROBOTINFOMSG_DEFINED
+
+#ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_VIRTUALJOINTINFOMSG_DEFINED
+#define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_VIRTUALJOINTINFOMSG_DEFINED 1
+struct VirtualJointInfoMsg {
+  std::optional<std::uint16_t> index;
+  std::optional<std::string> name;
+  std::optional<bool> is_mock;
+  std::optional<::lowlevel::JointLimitsSpec> limits;
+};
+#endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_VIRTUALJOINTINFOMSG_DEFINED
 
 #ifndef AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ENDEFFECTORCAPABILITYMSG_DEFINED
 #define AORTA_TYPED_WRAPPER_TABLE_MSG_AORTA_SERVICES_HUMANOID_LOCOMOTION_ENDEFFECTORCAPABILITYMSG_DEFINED 1
@@ -266,21 +248,25 @@ inline flatbuffers::Offset<aorta::sys::AortaHeader> BuildAortaHeaderTyped(
     flatbuffers::FlatBufferBuilder& builder,
     const ::aorta::services::humanoid_locomotion::AortaHeaderMsg& msg,
     flatbuffers::Offset<aorta::sys::AortaHeader> header);
-inline flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo> BuildAnkleFootCapabilityInfoTyped(
-    flatbuffers::FlatBufferBuilder& builder,
-    const ::aorta::services::humanoid_locomotion::AnkleFootCapabilityInfoMsg& msg,
-    flatbuffers::Offset<aorta::sys::AortaHeader> header);
 inline flatbuffers::Offset<lowlevel::BodyInfo> BuildBodyInfoTyped(
     flatbuffers::FlatBufferBuilder& builder,
     const ::aorta::services::humanoid_locomotion::BodyInfoMsg& msg,
     flatbuffers::Offset<aorta::sys::AortaHeader> header);
-inline flatbuffers::Offset<lowlevel::BodyMotorIdentity> BuildBodyMotorIdentityTyped(
+inline flatbuffers::Offset<lowlevel::MotorJointInfo> BuildMotorJointInfoTyped(
     flatbuffers::FlatBufferBuilder& builder,
-    const ::aorta::services::humanoid_locomotion::BodyMotorIdentityMsg& msg,
+    const ::aorta::services::humanoid_locomotion::MotorJointInfoMsg& msg,
+    flatbuffers::Offset<aorta::sys::AortaHeader> header);
+inline flatbuffers::Offset<lowlevel::ParallelMechanismInfo> BuildParallelMechanismInfoTyped(
+    flatbuffers::FlatBufferBuilder& builder,
+    const ::aorta::services::humanoid_locomotion::ParallelMechanismInfoMsg& msg,
     flatbuffers::Offset<aorta::sys::AortaHeader> header);
 inline flatbuffers::Offset<lowlevel::RobotInfo> BuildRobotInfoTyped(
     flatbuffers::FlatBufferBuilder& builder,
     const ::aorta::services::humanoid_locomotion::RobotInfoMsg& msg,
+    flatbuffers::Offset<aorta::sys::AortaHeader> header);
+inline flatbuffers::Offset<lowlevel::VirtualJointInfo> BuildVirtualJointInfoTyped(
+    flatbuffers::FlatBufferBuilder& builder,
+    const ::aorta::services::humanoid_locomotion::VirtualJointInfoMsg& msg,
     flatbuffers::Offset<aorta::sys::AortaHeader> header);
 inline flatbuffers::Offset<lowlevel::ee::EndEffectorCapability> BuildEndEffectorCapabilityTyped(
     flatbuffers::FlatBufferBuilder& builder,
@@ -390,211 +376,143 @@ inline flatbuffers::Offset<aorta::sys::AortaHeader> BuildAortaHeaderTyped(
   return root_builder.Finish();
 }
 
-inline flatbuffers::Offset<lowlevel::AnkleFootCapabilityInfo> BuildAnkleFootCapabilityInfoTyped(
-    flatbuffers::FlatBufferBuilder& builder,
-    const ::aorta::services::humanoid_locomotion::AnkleFootCapabilityInfoMsg& msg,
-    flatbuffers::Offset<aorta::sys::AortaHeader> header) {
-  ::lowlevel::AnkleFootCapabilityInfoBuilder root_builder(builder);
-  (void)header;
-  if (msg.active.has_value()) {
-    root_builder.add_active(msg.active.value());
-  }
-  if (msg.supports_ab.has_value()) {
-    root_builder.add_supports_ab(msg.supports_ab.value());
-  }
-  if (msg.supports_pr_damping.has_value()) {
-    root_builder.add_supports_pr_damping(msg.supports_pr_damping.value());
-  }
-  if (msg.supports_pr_position.has_value()) {
-    root_builder.add_supports_pr_position(msg.supports_pr_position.value());
-  }
-  if (msg.pr_roll_requires_positive_pitch_kp.has_value()) {
-    root_builder.add_pr_roll_requires_positive_pitch_kp(msg.pr_roll_requires_positive_pitch_kp.value());
-  }
-  if (msg.motor_a_min.has_value()) {
-    root_builder.add_motor_a_min(msg.motor_a_min.value());
-  }
-  if (msg.motor_a_max.has_value()) {
-    root_builder.add_motor_a_max(msg.motor_a_max.value());
-  }
-  if (msg.motor_b_min.has_value()) {
-    root_builder.add_motor_b_min(msg.motor_b_min.value());
-  }
-  if (msg.motor_b_max.has_value()) {
-    root_builder.add_motor_b_max(msg.motor_b_max.value());
-  }
-  if (msg.pitch_min.has_value()) {
-    root_builder.add_pitch_min(msg.pitch_min.value());
-  }
-  if (msg.pitch_max.has_value()) {
-    root_builder.add_pitch_max(msg.pitch_max.value());
-  }
-  if (msg.roll_min.has_value()) {
-    root_builder.add_roll_min(msg.roll_min.value());
-  }
-  if (msg.roll_max.has_value()) {
-    root_builder.add_roll_max(msg.roll_max.value());
-  }
-  if (msg.ab_kp_max.has_value()) {
-    root_builder.add_ab_kp_max(msg.ab_kp_max.value());
-  }
-  if (msg.ab_kd_max.has_value()) {
-    root_builder.add_ab_kd_max(msg.ab_kd_max.value());
-  }
-  if (msg.ab_feedforward_common_scale_max.has_value()) {
-    root_builder.add_ab_feedforward_common_scale_max(msg.ab_feedforward_common_scale_max.value());
-  }
-  if (msg.motor_tau_max.has_value()) {
-    root_builder.add_motor_tau_max(msg.motor_tau_max.value());
-  }
-  if (msg.motor_qd_max.has_value()) {
-    root_builder.add_motor_qd_max(msg.motor_qd_max.value());
-  }
-  if (msg.pr_kp_pitch_max.has_value()) {
-    root_builder.add_pr_kp_pitch_max(msg.pr_kp_pitch_max.value());
-  }
-  if (msg.pr_kd_pitch_min.has_value()) {
-    root_builder.add_pr_kd_pitch_min(msg.pr_kd_pitch_min.value());
-  }
-  if (msg.pr_kd_pitch_max.has_value()) {
-    root_builder.add_pr_kd_pitch_max(msg.pr_kd_pitch_max.value());
-  }
-  if (msg.pr_kp_roll_max.has_value()) {
-    root_builder.add_pr_kp_roll_max(msg.pr_kp_roll_max.value());
-  }
-  if (msg.pr_kd_roll_max.has_value()) {
-    root_builder.add_pr_kd_roll_max(msg.pr_kd_roll_max.value());
-  }
-  if (msg.kd_motor_min_position.has_value()) {
-    root_builder.add_kd_motor_min_position(msg.kd_motor_min_position.value());
-  }
-  if (msg.pr_damping_kd_max.has_value()) {
-    root_builder.add_pr_damping_kd_max(msg.pr_damping_kd_max.value());
-  }
-  if (msg.residual_tau_max.has_value()) {
-    root_builder.add_residual_tau_max(msg.residual_tau_max.value());
-  }
-  if (msg.feedforward_tau_max.has_value()) {
-    root_builder.add_feedforward_tau_max(msg.feedforward_tau_max.value());
-  }
-  if (msg.torque_lpf_enabled.has_value()) {
-    root_builder.add_torque_lpf_enabled(msg.torque_lpf_enabled.value());
-  }
-  if (msg.torque_lpf_cutoff_rad_s.has_value()) {
-    root_builder.add_torque_lpf_cutoff_rad_s(msg.torque_lpf_cutoff_rad_s.value());
-  }
-  if (msg.neutral_pitch_col_ss.has_value()) {
-    root_builder.add_neutral_pitch_col_ss(msg.neutral_pitch_col_ss.value());
-  }
-  if (msg.neutral_roll_col_ss.has_value()) {
-    root_builder.add_neutral_roll_col_ss(msg.neutral_roll_col_ss.value());
-  }
-  if (msg.joint_torque_enforce_motor_tau_cap.has_value()) {
-    root_builder.add_joint_torque_enforce_motor_tau_cap(msg.joint_torque_enforce_motor_tau_cap.value());
-  }
-  if (msg.pr_box_radially_projected.has_value()) {
-    root_builder.add_pr_box_radially_projected(msg.pr_box_radially_projected.value());
-  }
-  return root_builder.Finish();
-}
-
 inline flatbuffers::Offset<lowlevel::BodyInfo> BuildBodyInfoTyped(
     flatbuffers::FlatBufferBuilder& builder,
     const ::aorta::services::humanoid_locomotion::BodyInfoMsg& msg,
     flatbuffers::Offset<aorta::sys::AortaHeader> header) {
-  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<flatbuffers::String>>> joint_names_offset;
-  if (msg.joint_names.has_value()) {
+  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<::lowlevel::MotorJointInfo>>> motor_joints_offset;
+  if (msg.motor_joints.has_value()) {
+    ::aorta::detail::ScratchVector<flatbuffers::Offset<::lowlevel::MotorJointInfo>> offsets_scratch;
+    auto& offsets = offsets_scratch.get();
+    offsets.reserve(msg.motor_joints.value().size());
+    for (const auto& item_ptr : msg.motor_joints.value()) {
+      if (!item_ptr) {
+        continue;
+      }
+      offsets.push_back(BuildMotorJointInfoTyped(builder, *item_ptr, {}));
+    }
+    motor_joints_offset = builder.CreateVector(offsets);
+  }
+  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<::lowlevel::VirtualJointInfo>>> virtual_joints_offset;
+  if (msg.virtual_joints.has_value()) {
+    ::aorta::detail::ScratchVector<flatbuffers::Offset<::lowlevel::VirtualJointInfo>> offsets_scratch;
+    auto& offsets = offsets_scratch.get();
+    offsets.reserve(msg.virtual_joints.value().size());
+    for (const auto& item_ptr : msg.virtual_joints.value()) {
+      if (!item_ptr) {
+        continue;
+      }
+      offsets.push_back(BuildVirtualJointInfoTyped(builder, *item_ptr, {}));
+    }
+    virtual_joints_offset = builder.CreateVector(offsets);
+  }
+  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<::lowlevel::ParallelMechanismInfo>>> parallel_mechanisms_offset;
+  if (msg.parallel_mechanisms.has_value()) {
+    ::aorta::detail::ScratchVector<flatbuffers::Offset<::lowlevel::ParallelMechanismInfo>> offsets_scratch;
+    auto& offsets = offsets_scratch.get();
+    offsets.reserve(msg.parallel_mechanisms.value().size());
+    for (const auto& item_ptr : msg.parallel_mechanisms.value()) {
+      if (!item_ptr) {
+        continue;
+      }
+      offsets.push_back(BuildParallelMechanismInfoTyped(builder, *item_ptr, {}));
+    }
+    parallel_mechanisms_offset = builder.CreateVector(offsets);
+  }
+  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<flatbuffers::String>>> policies_offset;
+  if (msg.policies.has_value()) {
     ::aorta::detail::ScratchVector<flatbuffers::Offset<flatbuffers::String>> offsets_scratch;
     auto& offsets = offsets_scratch.get();
-    offsets.reserve(msg.joint_names.value().size());
-    for (const auto& item : msg.joint_names.value()) {
+    offsets.reserve(msg.policies.value().size());
+    for (const auto& item : msg.policies.value()) {
       offsets.push_back(builder.CreateString(item));
     }
-    joint_names_offset = builder.CreateVector(offsets);
-  }
-  flatbuffers::Offset<flatbuffers::Vector<const ::lowlevel::BodyJointCapability *>> joints_offset;
-  if (msg.joints.has_value()) {
-    joints_offset = builder.CreateVectorOfStructs(msg.joints.value());
-  }
-  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<::lowlevel::BodyMotorIdentity>>> motor_identities_offset;
-  if (msg.motor_identities.has_value()) {
-    ::aorta::detail::ScratchVector<flatbuffers::Offset<::lowlevel::BodyMotorIdentity>> offsets_scratch;
-    auto& offsets = offsets_scratch.get();
-    offsets.reserve(msg.motor_identities.value().size());
-    for (const auto& item_ptr : msg.motor_identities.value()) {
-      if (!item_ptr) {
-        continue;
-      }
-      offsets.push_back(BuildBodyMotorIdentityTyped(builder, *item_ptr, {}));
-    }
-    motor_identities_offset = builder.CreateVector(offsets);
-  }
-  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<::lowlevel::AnkleFootCapabilityInfo>>> ankle_capabilities_offset;
-  if (msg.ankle_capabilities.has_value()) {
-    ::aorta::detail::ScratchVector<flatbuffers::Offset<::lowlevel::AnkleFootCapabilityInfo>> offsets_scratch;
-    auto& offsets = offsets_scratch.get();
-    offsets.reserve(msg.ankle_capabilities.value().size());
-    for (const auto& item_ptr : msg.ankle_capabilities.value()) {
-      if (!item_ptr) {
-        continue;
-      }
-      offsets.push_back(BuildAnkleFootCapabilityInfoTyped(builder, *item_ptr, {}));
-    }
-    ankle_capabilities_offset = builder.CreateVector(offsets);
-  }
-  flatbuffers::Offset<::lowlevel::AnkleFootCapabilityInfo> waist_capability_offset;
-  if (msg.waist_capability.has_value()) {
-    if (msg.waist_capability.value()) {
-      waist_capability_offset = BuildAnkleFootCapabilityInfoTyped(builder, *msg.waist_capability.value(), {});
-    }
+    policies_offset = builder.CreateVector(offsets);
   }
   ::lowlevel::BodyInfoBuilder root_builder(builder);
   (void)header;
-  if (msg.roster_version.has_value()) {
-    root_builder.add_roster_version(msg.roster_version.value());
-  }
-  if (msg.slot_count.has_value()) {
-    root_builder.add_slot_count(msg.slot_count.value());
-  }
-  if (joint_names_offset.o != 0) {
-    root_builder.add_joint_names(joint_names_offset);
-  }
-  if (joints_offset.o != 0) {
-    root_builder.add_joints(joints_offset);
-  }
-  if (motor_identities_offset.o != 0) {
-    root_builder.add_motor_identities(motor_identities_offset);
-  }
   if (msg.layout_fingerprint.has_value()) {
     root_builder.add_layout_fingerprint(msg.layout_fingerprint.value());
   }
-  if (ankle_capabilities_offset.o != 0) {
-    root_builder.add_ankle_capabilities(ankle_capabilities_offset);
+  if (msg.supported_joint_spaces.has_value()) {
+    root_builder.add_supported_joint_spaces(msg.supported_joint_spaces.value());
   }
-  if (waist_capability_offset.o != 0) {
-    root_builder.add_waist_capability(waist_capability_offset);
+  if (motor_joints_offset.o != 0) {
+    root_builder.add_motor_joints(motor_joints_offset);
+  }
+  if (virtual_joints_offset.o != 0) {
+    root_builder.add_virtual_joints(virtual_joints_offset);
+  }
+  if (parallel_mechanisms_offset.o != 0) {
+    root_builder.add_parallel_mechanisms(parallel_mechanisms_offset);
+  }
+  if (policies_offset.o != 0) {
+    root_builder.add_policies(policies_offset);
   }
   return root_builder.Finish();
 }
 
-inline flatbuffers::Offset<lowlevel::BodyMotorIdentity> BuildBodyMotorIdentityTyped(
+inline flatbuffers::Offset<lowlevel::MotorJointInfo> BuildMotorJointInfoTyped(
     flatbuffers::FlatBufferBuilder& builder,
-    const ::aorta::services::humanoid_locomotion::BodyMotorIdentityMsg& msg,
+    const ::aorta::services::humanoid_locomotion::MotorJointInfoMsg& msg,
     flatbuffers::Offset<aorta::sys::AortaHeader> header) {
+  flatbuffers::Offset<flatbuffers::String> name_offset;
+  if (msg.name.has_value()) {
+    name_offset = builder.CreateString(msg.name.value());
+  }
   flatbuffers::Offset<flatbuffers::String> bus_offset;
   if (msg.bus.has_value()) {
     bus_offset = builder.CreateString(msg.bus.value());
   }
-  ::lowlevel::BodyMotorIdentityBuilder root_builder(builder);
+  ::lowlevel::MotorJointInfoBuilder root_builder(builder);
   (void)header;
+  if (msg.index.has_value()) {
+    root_builder.add_index(msg.index.value());
+  }
+  if (name_offset.o != 0) {
+    root_builder.add_name(name_offset);
+  }
+  if (msg.is_mock.has_value()) {
+    root_builder.add_is_mock(msg.is_mock.value());
+  }
   if (bus_offset.o != 0) {
     root_builder.add_bus(bus_offset);
   }
   if (msg.node_id.has_value()) {
     root_builder.add_node_id(msg.node_id.value());
   }
-  if (msg.present.has_value()) {
-    root_builder.add_present(msg.present.value());
+  if (msg.limits.has_value()) {
+    root_builder.add_limits(&msg.limits.value());
+  }
+  return root_builder.Finish();
+}
+
+inline flatbuffers::Offset<lowlevel::ParallelMechanismInfo> BuildParallelMechanismInfoTyped(
+    flatbuffers::FlatBufferBuilder& builder,
+    const ::aorta::services::humanoid_locomotion::ParallelMechanismInfoMsg& msg,
+    flatbuffers::Offset<aorta::sys::AortaHeader> header) {
+  flatbuffers::Offset<flatbuffers::String> name_offset;
+  if (msg.name.has_value()) {
+    name_offset = builder.CreateString(msg.name.value());
+  }
+  flatbuffers::Offset<flatbuffers::Vector<std::uint16_t>> motor_indices_offset;
+  if (msg.motor_indices.has_value()) {
+    motor_indices_offset = builder.CreateVector(msg.motor_indices.value().data(), msg.motor_indices.value().size());
+  }
+  flatbuffers::Offset<flatbuffers::Vector<std::uint16_t>> virtual_indices_offset;
+  if (msg.virtual_indices.has_value()) {
+    virtual_indices_offset = builder.CreateVector(msg.virtual_indices.value().data(), msg.virtual_indices.value().size());
+  }
+  ::lowlevel::ParallelMechanismInfoBuilder root_builder(builder);
+  (void)header;
+  if (name_offset.o != 0) {
+    root_builder.add_name(name_offset);
+  }
+  if (motor_indices_offset.o != 0) {
+    root_builder.add_motor_indices(motor_indices_offset);
+  }
+  if (virtual_indices_offset.o != 0) {
+    root_builder.add_virtual_indices(virtual_indices_offset);
   }
   return root_builder.Finish();
 }
@@ -637,6 +555,31 @@ inline flatbuffers::Offset<lowlevel::RobotInfo> BuildRobotInfoTyped(
   }
   if (end_effectors_offset.o != 0) {
     root_builder.add_end_effectors(end_effectors_offset);
+  }
+  return root_builder.Finish();
+}
+
+inline flatbuffers::Offset<lowlevel::VirtualJointInfo> BuildVirtualJointInfoTyped(
+    flatbuffers::FlatBufferBuilder& builder,
+    const ::aorta::services::humanoid_locomotion::VirtualJointInfoMsg& msg,
+    flatbuffers::Offset<aorta::sys::AortaHeader> header) {
+  flatbuffers::Offset<flatbuffers::String> name_offset;
+  if (msg.name.has_value()) {
+    name_offset = builder.CreateString(msg.name.value());
+  }
+  ::lowlevel::VirtualJointInfoBuilder root_builder(builder);
+  (void)header;
+  if (msg.index.has_value()) {
+    root_builder.add_index(msg.index.value());
+  }
+  if (name_offset.o != 0) {
+    root_builder.add_name(name_offset);
+  }
+  if (msg.is_mock.has_value()) {
+    root_builder.add_is_mock(msg.is_mock.value());
+  }
+  if (msg.limits.has_value()) {
+    root_builder.add_limits(&msg.limits.value());
   }
   return root_builder.Finish();
 }

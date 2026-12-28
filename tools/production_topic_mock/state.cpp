@@ -9,17 +9,17 @@ namespace production_mock {
 std::vector<uint8_t> EncodeState(uint64_t id, const Output& output,
                                  uint64_t wall_us) {
   lowlevel::BodyStateT state;
-  state.protocol_version = 3;
+  state.protocol_version = 4;
   // This Mock's own startup/tick snapshot, never inferred from a nonzero key.
   state.runtime_id = output.runtime;
-  state.ts_control_us = output.control_us;
-  state.applied_key_valid = output.applied_key_valid;
-  state.association_source_type = output.association_source_type;
-  state.roster_version = 1;
+  state.applied_policy_id = output.applied_policy_id;
+  state.applied_input_state_id = output.applied_input_state_id;
+  state.applied_input_state_ts_us = output.applied_input_state_ts_us;
+  state.applied_infer_duration_us = output.applied_infer_duration_us;
+  state.ts_hw_base_us = wall_us;
   state.state_id = id;
   state.ts_state_real_us = state.ts_state_pub_us = state.ts_consumed_us =
       wall_us;
-  state.attitude_valid = true;
   state.applied_session_id = output.session;
   state.applied_sequence = output.sequence;
   state.ts_first_output_us = output.first_output_us;
@@ -27,20 +27,20 @@ std::vector<uint8_t> EncodeState(uint64_t id, const Output& output,
   state.aorta_header->sequence = id;
   state.aorta_header->publish_stamp_ns = wall_us * 1000;
   state.aorta_header->publisher_node = "production_topic_mock";
-  for (size_t j = 0; j < kSlots; ++j)
-    state.joints.emplace_back(wall_us, wall_us, wall_us, output.q[j], 0.f, 0.f,
-                              lowlevel::JointError_NONE);
-  for (int j = 0; j < 2; ++j) {
-    auto sample = std::make_unique<lowlevel::BodyImuSampleT>();
-    sample->location = static_cast<lowlevel::BodyImuLocation>(j);
-    const auto& q = output.imu_q[j];
+  for (size_t j = 0; j < kSlots; ++j) {
+    state.virtual_joints.emplace_back(output.q[j], 0.f, 0.f);
+    if (j == kUninstalledSlot) continue;
+    state.virtual_joint_valid_mask |= uint64_t{1} << j;
+    state.motor_joints.emplace_back(0, 0, 0, output.q[j], 0.f, 0.f,
+                                    lowlevel::JointError_NONE, 22, 24, 4800,
+                                    lowlevel::BodySampleStatus_OK);
+  }
+  for (size_t j = 0; j < output.imu_q.size(); ++j) {
     const std::array<float, 3> zero{0, 0, 0}, acceleration{0, 0, 9.81f};
-    sample->state =
-        std::make_unique<lowlevel::BodyImuState>(q, zero, acceleration, zero);
-    sample->status = lowlevel::BodySampleStatus_OK;
-    sample->ts_sampled_us = sample->ts_acquired_hw_us = sample->ts_ingested_us =
-        sample->ts_assembled_us = wall_us;
-    state.imu_states.push_back(std::move(sample));
+    state.imu_states.emplace_back(
+        wall_us, wall_us, wall_us, wall_us, output.imu_q[j], zero, acceleration, zero,
+        zero, 24.f, static_cast<lowlevel::BodyImuLocation>(j), lowlevel::BodySampleStatus_OK,
+        lowlevel::BodySampleStatus_UNCONFIGURED);
   }
   flatbuffers::FlatBufferBuilder b;
   b.Finish(lowlevel::BodyState::Pack(b, &state));

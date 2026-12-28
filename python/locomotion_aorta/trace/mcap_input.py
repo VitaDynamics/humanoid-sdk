@@ -10,19 +10,20 @@ import json
 import zlib
 
 from ..body_types import (
-    BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION, BodyCmdAction,
+    BODY_CMD_PROTOCOL_VERSION, BODY_STATE_PROTOCOL_VERSION, MAX_BODY_JOINTS, MAX_BODY_IMUS,
 )
+from ..types import PROTOCOL_VERSION
 from .index import file_identity, uint_text
 
 MAX_RECORD = 16 * 1024 * 1024
 MAX_PAYLOAD = 1024 * 1024
 CONTRACTS = {
     'lowlevel.BodyCmd': ('body_cmd', BODY_CMD_PROTOCOL_VERSION),
-    'lowlevel.BodyState': ('body_state', 3),
+    'lowlevel.BodyState': ('body_state', BODY_STATE_PROTOCOL_VERSION),
     'lowlevel.ee.EndEffectorCmd': ('end_effector_cmd', 2),
     'lowlevel.ee.EndEffectorState': ('end_effector_state', 2),
     'lowlevel.ee.EndEffectorInfo': ('end_effector_info', 1),
-    'locomotion_sdk.ControlStatus': ('control_status', 4),
+    'locomotion_sdk.ControlStatus': ('control_status', PROTOCOL_VERSION),
 }
 
 
@@ -75,15 +76,13 @@ def _decoder(schema):
             raise ValueError('MCAP message outside payload bound')
         view = root.GetRootAs(raw)
         wire_version = view.ProtocolVersion()
-        if (wire_version != version and not
-                (stem == 'body_cmd' and wire_version == BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION)):
+        if wire_version != version:
             raise ValueError('MCAP protocol version mismatch: ' + schema.name)
-        if (stem == 'body_cmd' and wire_version == BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION
-                and view.Action() != BodyCmdAction.EXTERNAL):
-            raise ValueError('MCAP BodyCmd version 4 requires EXTERNAL')
         # Finite vector bounds precede DTO construction. Actual SDK validators
         # and native state decoding still run; no second protocol implementation.
-        for name, limit in (('Joints', 31), ('Axes', 32), ('InputObservations', 256), ('ImuStates', 8), ('AxisNames', 32)):
+        for name, limit in (('Joints', MAX_BODY_JOINTS), ('MotorJoints', MAX_BODY_JOINTS),
+                            ('VirtualJoints', MAX_BODY_JOINTS), ('ImuStates', MAX_BODY_IMUS),
+                            ('Axes', 32), ('InputObservations', 256), ('AxisNames', 32)):
             length = getattr(view, name + 'Length', None)
             if length is not None and length() > limit:
                 raise ValueError('MCAP vector outside analysis bound: ' + name)
@@ -99,12 +98,15 @@ def _decoder(schema):
             return asdict(_body_codec.decode_body_state(view))
         if stem == 'body_cmd':
             joints = _body_codec.unpack_body_cmd(view)
-            if len(joints) != 31:
-                raise ValueError('BodyCmd requires 31 joints')
+            if not joints:
+                raise ValueError('BodyCmd requires a nonempty joint vector')
             return dict(protocol_version=wire_version, action=view.Action(),
                         runtime_id=view.RuntimeId(), control_id=view.ControlId(),
                         session_id=view.SessionId(), command_sequence=view.Sequence(),
                         ts_client_created_us=view.TsClientCreatedUs(), ts_client_send_us=view.TsClientSendUs(),
+                        joint_space=view.JointSpace(), layout_fingerprint=view.LayoutFingerprint(),
+                        infer_duration_us=view.InferDurationUs(), input_state_id=view.InputStateId(),
+                        input_state_ts_us=view.InputStateTsUs(),
                         joints=[asdict(joint) for joint in joints])
         if stem == 'end_effector_cmd':
             result = asdict(_end_effector_codec.decode_cmd(view))

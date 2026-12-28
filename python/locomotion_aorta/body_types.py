@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ._trace_context import _TraceMetadata
+from .types import JointSpace, JOINT_SPACE_BIT_VIRTUAL, JOINT_SPACE_BIT_MOTOR
 from dataclasses import dataclass
 import math
 from typing import TYPE_CHECKING
@@ -12,14 +13,15 @@ from lowlevel.BodyCmdAction import BodyCmdAction
 from lowlevel.BodySampleStatus import BodySampleStatus
 from lowlevel.JointError import JointError
 from lowlevel.BodyImuLocation import BodyImuLocation
-from lowlevel.BodySlotRole import BodySlotRole
 from aorta.services.common.ServiceStatus import ServiceStatus
 
-BODY_SLOTS = 31
-BODY_CMD_PROTOCOL_VERSION = 3
-BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION = 4
-BODY_STATE_PROTOCOL_VERSION = 3
-LEGACY_BODY_ROSTER_VERSION = 1
+BODY_SLOTS = 31  # Virtual roster used by the bundled fixed-size policies.
+MAX_BODY_JOINTS = 64
+MAX_BODY_IMUS = 8
+BODY_CMD_PROTOCOL_VERSION = 6
+BODY_STATE_PROTOCOL_VERSION = 4
+ROBOT_INFO_PROTOCOL_VERSION = 3
+UNOBSERVED_DELTA_US = -(1 << 31)
 
 _BODY_FIELD_Q = 1 << 0
 _BODY_FIELD_DQ = 1 << 1
@@ -30,7 +32,7 @@ _BODY_FIELD_ALL = 0x1f
 
 
 @dataclass(frozen=True, slots=True)
-class BodyJointCmd:
+class JointCmd:
     q: float = 0.0
     dq: float = 0.0
     tau: float = 0.0
@@ -39,77 +41,108 @@ class BodyJointCmd:
 
 @dataclass(frozen=True, slots=True)
 class BodyCmd:
-    """EXTERNAL: v3 uses virtual ankle PR; explicit v4 uses native motor AB.
+    """Joint targets in the space negotiated at control entry."""
 
-    Selecting v4 declares the coordinates of the supplied targets and gains;
-    it does not convert them. The robot's EXTERNAL configuration must match.
-    BodyState and BodyInfo remain in virtual PR coordinates for both modes.
-    """
-    joints: tuple[BodyJointCmd, ...]
+    joints: tuple[JointCmd, ...]
     action: int = BodyCmdAction.EXTERNAL
     protocol_version: int = BODY_CMD_PROTOCOL_VERSION
     session_id: int = 0
     sequence: int = 0
     input_state_id: int = 0
-    input_state_ts_real_us: int = 0
+    input_state_ts_us: int = 0
     ts_client_created_us: int = 0
     ts_client_send_us: int = 0
     root_quat: tuple[float, float, float, float] | None = None
     runtime_id: int | None = None
     control_id: int = 0
 
+    layout_fingerprint: int = 0
+    infer_duration_us: int = 0
+    joint_space: int = JointSpace.VIRTUAL
+
+
 @dataclass(frozen=True, slots=True)
-class BodyJointState:
-    ts_acquired_hw_us: int = 0
-    ts_ingested_us: int = 0
-    ts_assembled_us: int = 0
+class MotorJointState:
+    dt_acquired_hw_us: int = UNOBSERVED_DELTA_US
+    dt_ingested_us: int = UNOBSERVED_DELTA_US
+    dt_assembled_us: int = UNOBSERVED_DELTA_US
     q: float = 0.0
     dq: float = 0.0
     tau_est: float = 0.0
-    error_code: int = JointError.NONE  # uint32, including unlisted high-bit codes
+    error_code: int = JointError.NONE
+    temperature_deg_c: int = -(1 << 15)
+    mos_temperature_deg_c: int = -(1 << 15)
+    voltage_10mv: int = (1 << 16) - 1
+    sample_status: int = BodySampleStatus.UNCONFIGURED
+
+    def ts_acquired_hw_us(self, hw_base_us: int) -> int:
+        return _absolute_timestamp(hw_base_us, self.dt_acquired_hw_us)
+
+    def ts_ingested_us(self, state_real_us: int) -> int:
+        return _absolute_timestamp(state_real_us, self.dt_ingested_us)
+
+    def ts_assembled_us(self, state_real_us: int) -> int:
+        return _absolute_timestamp(state_real_us, self.dt_assembled_us)
+
+
+def _absolute_timestamp(base: int, delta: int) -> int:
+    return base + delta if base and delta != UNOBSERVED_DELTA_US else 0
+
+
+@dataclass(frozen=True, slots=True)
+class VirtualJointState:
+    q: float = 0.0
+    dq: float = 0.0
+    tau_est: float = 0.0
+
 
 @dataclass(frozen=True, slots=True)
 class BodyImuState:
+    ts_sampled_us: int
+    ts_acquired_hw_us: int
+    ts_ingested_us: int
+    ts_assembled_us: int
     quaternion: tuple[float, ...]
     gyroscope: tuple[float, ...]
     accelerometer: tuple[float, ...]
-    rpy: tuple[float, ...]  # degrees, follows the producer's IMU contract
-
-@dataclass(frozen=True, slots=True)
-class BodyImuSample:
+    rpy: tuple[float, ...]
+    high_g_accelerometer: tuple[float, ...]
+    temperature_deg_c: float
     location: int
-    state: BodyImuState | None
     status: int
-    ts_sampled_us: int = 0
-    ts_acquired_hw_us: int = 0
-    ts_ingested_us: int = 0
-    ts_assembled_us: int = 0
+    high_g_status: int
+
 
 @dataclass(frozen=True, slots=True)
 class BodyState(_TraceMetadata):
-    """All-source association; valid zero keys and unobserved stamps are retained."""
     state_id: int
-    joints: tuple[BodyJointState, ...]
+    motor_joints: tuple[MotorJointState, ...]
+    virtual_joints: tuple[VirtualJointState, ...]
     protocol_version: int = BODY_STATE_PROTOCOL_VERSION
-    roster_version: int = 0
     ts_state_real_us: int = 0
     ts_state_pub_us: int = 0
     ts_consumed_us: int = 0
-    attitude_valid: bool = False
-    imu_states: tuple[BodyImuSample, ...] = ()
+    imu_states: tuple[BodyImuState, ...] = ()
     applied_session_id: int = 0
     applied_sequence: int = 0
     ts_first_output_us: int = 0
     runtime_id: int = 0
-    ts_control_us: int = 0
-    applied_key_valid: bool = False
-    association_source_type: int = 0
+    ts_hw_base_us: int = 0
+    applied_policy_id: int = 0
+    virtual_joint_valid_mask: int = 0
+    applied_input_state_id: int = 0
+    applied_input_state_ts_us: int = 0
+    applied_policy_stage_dt_us: int = UNOBSERVED_DELTA_US
+    applied_infer_duration_us: int = 0
+
+    @property
+    def hip_attitude_valid(self) -> bool:
+        return any(imu.location == BodyImuLocation.HIP and imu.status == BodySampleStatus.OK
+                   for imu in self.imu_states)
+
 
 @dataclass(frozen=True, slots=True)
-class BodyJointCapability:
-    body_index: int
-    slot_role: int
-    is_mock: bool
+class JointLimitsSpec:
     supported_fields: int
     valid_limits: int
     q_min: float
@@ -124,10 +157,6 @@ class BodyJointCapability:
     kd_max: float
 
     def __post_init__(self) -> None:
-        if type(self.body_index) is not int or not 0 <= self.body_index < BODY_SLOTS:
-            raise ValueError('body_index must identify a Body slot')
-        if type(self.is_mock) is not bool:
-            raise ValueError('is_mock must be boolean')
         for name in ('supported_fields', 'valid_limits'):
             value = getattr(self, name)
             if type(value) is not int or not 0 <= value < 2**16:
@@ -142,23 +171,58 @@ class BodyJointCapability:
                 raise ValueError('invalid valid limit: ' + name)
 
 @dataclass(frozen=True, slots=True)
-class BodyMotorIdentity:
+class MotorJointInfo:
+    index: int
+    name: str
+    is_mock: bool
     bus: str
     node_id: int
-    present: bool
+    limits: JointLimitsSpec | None
+
+
+@dataclass(frozen=True, slots=True)
+class VirtualJointInfo:
+    index: int
+    name: str
+    is_mock: bool
+    limits: JointLimitsSpec | None
+
+
+@dataclass(frozen=True, slots=True)
+class ParallelMechanismInfo:
+    name: str
+    motor_indices: tuple[int, ...]
+    virtual_indices: tuple[int, ...]
+
 
 @dataclass(frozen=True, slots=True)
 class BodyInfo:
-    roster_version: int
-    slot_count: int
-    joint_names: tuple[str, ...]
-    joints: tuple[BodyJointCapability, ...]
-    motor_identities: tuple[BodyMotorIdentity, ...]
-    layout_fingerprint: int = 0
+    layout_fingerprint: int
+    supported_joint_spaces: int
+    motor_joints: tuple[MotorJointInfo, ...]
+    virtual_joints: tuple[VirtualJointInfo, ...]
+    parallel_mechanisms: tuple[ParallelMechanismInfo, ...] = ()
+    policies: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if type(self.layout_fingerprint) is not int or not 0 <= self.layout_fingerprint < 2**64:
             raise ValueError('layout_fingerprint must be uint64')
+
+    @property
+    def virtual_joint_names(self) -> tuple[str, ...]:
+        return tuple(joint.name for joint in self.virtual_joints)
+
+    @property
+    def motor_joint_names(self) -> tuple[str, ...]:
+        return tuple(joint.name for joint in self.motor_joints)
+
+    def supports_joint_space(self, space: int) -> bool:
+        if space == JointSpace.VIRTUAL:
+            return bool(self.supported_joint_spaces & JOINT_SPACE_BIT_VIRTUAL)
+        if space == JointSpace.MOTOR:
+            return bool(self.supported_joint_spaces & JOINT_SPACE_BIT_MOTOR)
+        return False
+
 
 @dataclass(frozen=True, slots=True)
 class EndEffectorCapability:

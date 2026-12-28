@@ -1,3 +1,4 @@
+from body_fixtures import named_roster
 """Single CLI entry with synthetic endpoints and the original Body lifecycle.
 
 Uses real new DTO/codec fields and the shared controller allocator. This is
@@ -181,7 +182,6 @@ class EndEffectorExampleTest(unittest.TestCase):
         self.assertEqual(c.calls.count('exit_external'),1)
 
     def test_bsample_ee_only_prepare_commit_cancel_echoes_layout_fingerprint(self):
-        bsample_roster_version = 2
         bsample_fingerprint = 0xB5A11E0000000001
         waist_slots = slice(13, 15)
         left_wrist_slots = slice(19, 22)
@@ -203,9 +203,7 @@ class EndEffectorExampleTest(unittest.TestCase):
         c.wait_state = Mock(side_effect=AssertionError('Body read'))
         base_reply = c.transport.get_robot_info(info_timeout_s)
         bsample_body = replace(
-            base_reply.info.body,
-            roster_version=bsample_roster_version,
-            joint_names=tuple(bsample_names),
+            named_roster(base_reply.info.body, bsample_names),
             layout_fingerprint=bsample_fingerprint,
         )
         bsample_reply = replace(base_reply, info=replace(base_reply.info, body=bsample_body))
