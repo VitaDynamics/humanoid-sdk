@@ -35,12 +35,12 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(f'version = "{manifest["sdk_version"]}"',
                       (ROOT / "pyproject.toml").read_text())
         self.assertEqual(manifest["sdk_version"], "2.0.0rc1")
-        self.assertEqual(manifest["humanoid_msgs_version"], "0.2.0+pr156")
-        self.assertEqual(manifest["dependency_release_tag"], "deps-aorta-2026.11.23-schema-0.2.0+pr156")
-        self.assertEqual(manifest["wheel_sha256"]["vbot_humanoid_msgs-0.2.0+pr156-py3-none-any.whl"],
-                         "2f6c463ffefa1328ddb2d81730446cf08df3e6bb28b6d39ab1a61f2f4136a651")
+        self.assertEqual(manifest["humanoid_msgs_version"], "0.2.0")
+        self.assertEqual(manifest["dependency_release_tag"], "deps-aorta-2026.11.23-schema-0.2.0")
+        self.assertEqual(manifest["wheel_sha256"]["vbot_humanoid_msgs-0.2.0-py3-none-any.whl"],
+                         "f692b95424bbf1b2c8fe42966416adb5b1bf0608c35198e5aac173431a37e00d")
         self.assertEqual(manifest["native_input_provenance"]["schema_release_tag"],
-                         "humanoid-msgs-0.2.0+pr156")
+                         "humanoid-msgs-0.2.0")
         self.assertEqual(set(manifest["schema_sha256"]), {
             "body_cmd", "body_state", "control_ack", "control_request", "control_status",
             "end_effector_cmd", "end_effector_info", "end_effector_set_touch",

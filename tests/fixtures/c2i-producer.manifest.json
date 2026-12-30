@@ -1,8 +1,8 @@
 {
   "format_version": 1,
   "capture": {
-    "bytes": 4762,
-    "sha256": "60bbe8c407268add906a9ef9dde0723903714bd4ea782a7f0724336b0d17deef"
+    "bytes": 4756,
+    "sha256": "6a8592a0375b85a4a2669adf00c854c1f7517380c31897a1e9668894b0bd338e"
   },
   "files": {
     "brainco/info.fb": {

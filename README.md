@@ -12,7 +12,7 @@
 
 本次候选版本为 **2.0.0 RC1**：Python 包版本 `2.0.0rc1`，计划发行标签 `v2.0.0-rc.1`，不等同于 2.0.0 正式版。实际发布状态和下载文件以上方 Releases 页面为准。安装必须有匹配机器人版本的同版本 SDK wheel 和完整 bundle，不能把依赖预发布或源码版本当作已交付安装包。
 
-2.0.0 RC1 配套预发布人形消息包 `vbot-humanoid-msgs==0.2.0+pr156` 与正式 Aorta `2026.11.23`（ABI 15），
+2.0.0 RC1 配套正式人形消息包 `vbot-humanoid-msgs==0.2.0` 与正式 Aorta `2026.11.23`（ABI 15），
 包含显示消息绑定、屏幕控制、原始音频录制以及 A 样前视 960×768 原始 NV12 订阅（Aorta SHM 与 S100 本机 `hb_mem` 零拷贝 IPC）例程。
 候选版使用 `/body_state`（BodyState v4）、`/body_cmd`（BodyCmd v6）、
 `/get_robot_info`（RobotInfo v3）与 `/control/*`（Control v5）。

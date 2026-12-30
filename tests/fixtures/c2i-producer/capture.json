@@ -88,7 +88,7 @@
   "capture_metadata_origin": "The producer metadata and 21 end-effector buffers are retained from the original native capture. The four RobotInfo replies were migrated deterministically with the pinned FlatBuffers object API. They preserve the captured service, runtime and endpoint data and describe the same synthetic roster. No new native producer run is represented.",
   "robot_info_migration": {
     "from_schema_sha256": "a3e4e3a827c3ae282198bdc2f82b1844b03b64b221594ed7ee5b09a8ac8b0ca6",
-    "wheel_version": "0.2.0+pr156",
+    "wheel_version": "0.2.0",
     "original_robot_info_files": {
       "brainco/robot_info.fb": {
         "bytes": 5328,

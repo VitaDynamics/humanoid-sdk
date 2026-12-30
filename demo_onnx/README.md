@@ -1,6 +1,6 @@
 # Native 编解码与 ONNX 后端维护
 
-采用 Schema 0.2.0+pr156 的 2.0.0rc1 的唯一 distribution 是 locomotion-aorta，内含 Body/EE native 编解码及按需加载的 Microsoft ORT 1.20.1 CPU 推理后端。导入 SDK 不加载模型；没有独立 backend 包或 Python ORT 降级。
+采用 Schema 0.2.0 的 2.0.0rc1 的唯一 distribution 是 locomotion-aorta，内含 Body/EE native 编解码及按需加载的 Microsoft ORT 1.20.1 CPU 推理后端。导入 SDK 不加载模型；没有独立 backend 包或 Python ORT 降级。
 
 构建时，`tools/fetch_ort.py` 从 `ort-archives.json` 明确指定的 GitHub Release 镜像
 下载原官方归档，仍核对原 SHA-256；需已登录的 `gh` 或只读 `GH_TOKEN`。
@@ -9,7 +9,7 @@
 中断或坏哈希的暂存原件保留供诊断，不占用最终文件名，也不自动重试。
 
 候选版可通过 `--source-dir <已验哈希的 wheel 目录> --native-header <aorta.h>` 使用本地依赖。保留
-`vbot_humanoid_msgs-0.2.0+pr156-py3-none-any.whl` 的原始文件名。默认下载路径需要发布对应的依赖包。
+`vbot_humanoid_msgs-0.2.0-py3-none-any.whl` 的原始文件名。默认下载路径需要发布对应的依赖包。
 
 `python tools/fetch_dependencies.py --arch x86_64 --output <新目录>` 收取该架构的
 4 个核心 wheel、3 个 Trace wheel 和匹配 `aorta.h`，逐个核固定 SHA。
