@@ -2,14 +2,21 @@
 // Private, same-wheel interface between native codecs/inference and the writer.
 // The sink copies POD synchronously; no borrowed Python or codec buffer
 // escapes.
+#include <pybind11/pybind11.h>
+
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <pybind11/pybind11.h>
+#include <limits>
 #include <stdexcept>
 
 namespace locomotion_trace {
+constexpr size_t kMaxBodyJoints = 64;
+inline uint64_t BodyTimestamp(uint64_t base, int32_t delta) {
+  return base && delta != std::numeric_limits<int32_t>::min() ? base + delta
+                                                              : 0;
+}
 constexpr size_t kValues = 512, kTimes = 256, kIntegers = 32, kValidity = kValues + kTimes;
 struct Record {
   uint64_t sequence{}, timestamp_us{}, duration_us{}, epoch{1};

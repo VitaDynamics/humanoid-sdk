@@ -7,7 +7,7 @@ from unittest import mock
 from locomotion_aorta.state_arrays import decode_body_state_arrays
 import test_native_body_state as golden
 native, state_buffer = golden.native, golden.state_buffer
-from test_body_codec import module, make_state
+from wire_body_fixtures import module, make_state
 from locomotion_aorta._body_codec import decode_body_state
 
 @unittest.skipIf(native is None or importlib.util.find_spec('numpy') is None,
@@ -29,11 +29,11 @@ class NativeStateArraysTest(unittest.TestCase):
     def test_dtypes_shapes_uint64_error_uint32_and_no_float_integer_rounding(self):
         import numpy as np
         v=self.compare(state_buffer(3))
-        self.assertEqual(v.q.dtype,np.dtype('float32'))
+        self.assertEqual(v.virtual_q.dtype,np.dtype('float32'))
         self.assertEqual(v.motor_dt_acquired_hw_us.dtype,np.dtype('int32'))
         self.assertEqual(v.motor_error_code.dtype,np.dtype('uint32'))
         self.assertEqual(v.imu_stamps_us.dtype,np.dtype('uint64'))
-        self.assertEqual(v.q.shape,(31,));self.assertEqual(v.motor_dt_acquired_hw_us.shape,(31,))
+        self.assertEqual(v.virtual_q.shape,(31,));self.assertEqual(v.motor_dt_acquired_hw_us.shape,(31,))
         self.assertEqual(v.imu_values.shape,(3,17));self.assertEqual(v.imu_stamps_us.shape,(3,4))
         self.assertGreater(int(v.imu_stamps_us.max()),2**53)
         self.assertEqual(v.stamp_ns,v.ts_state_real_us*1000)
@@ -48,7 +48,7 @@ class NativeStateArraysTest(unittest.TestCase):
 
     def test_owned_readonly_contiguous_arrays_survive_input_and_result_deletion(self):
         import numpy as np
-        data=bytearray(state_buffer(3));v=self.compare(data);saved=v.q.copy();q=v.q
+        data=bytearray(state_buffer(3));v=self.compare(data);saved=v.virtual_q.copy();q=v.virtual_q
         imu, stamps = v.imu_values, v.motor_dt_acquired_hw_us
         saved_imu, saved_stamps = imu.copy(), stamps.copy()
         data[:]=bytes(len(data));del v;gc.collect()
@@ -65,7 +65,7 @@ class NativeStateArraysTest(unittest.TestCase):
     def test_parallel_results_do_not_share_mutable_cache_storage(self):
         import numpy as np
         with ThreadPoolExecutor(4)as pool:states=list(pool.map(self.compare,[state_buffer(i)for i in range(32)]))
-        self.assertFalse(np.shares_memory(states[0].q,states[1].q))
+        self.assertFalse(np.shares_memory(states[0].virtual_q,states[1].virtual_q))
 
     def test_protocol_length_truncation_and_schema_guard_errors(self):
         for kw in ({'protocol':0},{'protocol':1},{'protocol':2},{'protocol':3},{'count':0},{'count':65}):

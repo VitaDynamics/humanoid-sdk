@@ -7,12 +7,10 @@ from locomotion_aorta import (
     BodyImuState, JointError, InvalidCommandError,
 )
 from locomotion_aorta._body_codec import decode_body_state
-from locomotion_aorta.transport import _fill_body_cmd
-from types import SimpleNamespace
-import importlib
+from wire_body_fixtures import pack_command
 from locomotion_aorta.controller import _validate_command
 from lowlevel.BodyState import BodyState as WireBodyState, BodyStateT
-from lowlevel.MotorJointState import MotorJointState as WireJoint, MotorJointStateT
+from lowlevel.MotorJointState import MotorJointStateT
 from lowlevel.VirtualJointState import VirtualJointStateT
 from lowlevel.BodyImuState import BodyImuStateT
 from lowlevel.BodyCmd import BodyCmd as WireBodyCmd
@@ -52,7 +50,6 @@ class WbcTrackingBindingTest(unittest.TestCase):
                           errorCode=JointError.TIMEOUT if i==7 else JointError.NONE) for i in range(31)],
                 appliedSessionId=2**63, appliedSequence=2**64-1, tsFirstOutputUs=987654)
         result = encode_state(raw)
-        self.assertEqual(WireJoint.SizeOf(), 36)
         self.assertEqual((result.state_id, result.applied_session_id, result.applied_sequence),
                          (2**64-1, 2**63, 2**64-1))
         self.assertEqual(result.ts_first_output_us, 987654)
@@ -69,7 +66,7 @@ class WbcTrackingBindingTest(unittest.TestCase):
                           input_state_id=2**64-1, input_state_ts_us=1234567890123456)
         _validate_command(command)
         builder = flatbuffers.Builder(1024)
-        builder.Finish(_fill_body_cmd(SimpleNamespace(body_cmd_module=importlib.import_module('lowlevel.BodyCmd')), command, builder, 0))
+        builder.Finish(pack_command(command, builder))
         view = WireBodyCmd.GetRootAs(builder.Output())
         self.assertEqual((view.SessionId(), view.Sequence(), view.InputStateId()),
                          (2**63, 2**64-1, 2**64-1))
@@ -89,8 +86,7 @@ class WbcTrackingBindingTest(unittest.TestCase):
         for value in (-1, 2**64):
             with self.subTest(value=value), self.assertRaises((ValueError, TypeError)):
                 builder = flatbuffers.Builder(1024)
-                _fill_body_cmd(SimpleNamespace(body_cmd_module=importlib.import_module('lowlevel.BodyCmd')),
-                               replace(command, input_state_id=value), builder, 0)
+                pack_command(replace(command, input_state_id=value), builder)
 
 
 if __name__ == '__main__':

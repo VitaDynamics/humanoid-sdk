@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from ._trace_context import _TraceMetadata
-from .types import JointSpace, JOINT_SPACE_BIT_VIRTUAL, JOINT_SPACE_BIT_MOTOR
+from .types import JointSpace
+
 from dataclasses import dataclass
 import math
 from typing import TYPE_CHECKING
@@ -22,6 +23,8 @@ BODY_CMD_PROTOCOL_VERSION = 6
 BODY_STATE_PROTOCOL_VERSION = 4
 ROBOT_INFO_PROTOCOL_VERSION = 3
 UNOBSERVED_DELTA_US = -(1 << 31)
+
+_JOINT_SPACE_MASK = {JointSpace.VIRTUAL: 1 << 0, JointSpace.MOTOR: 1 << 1}
 
 _BODY_FIELD_Q = 1 << 0
 _BODY_FIELD_DQ = 1 << 1
@@ -217,11 +220,7 @@ class BodyInfo:
         return tuple(joint.name for joint in self.motor_joints)
 
     def supports_joint_space(self, space: int) -> bool:
-        if space == JointSpace.VIRTUAL:
-            return bool(self.supported_joint_spaces & JOINT_SPACE_BIT_VIRTUAL)
-        if space == JointSpace.MOTOR:
-            return bool(self.supported_joint_spaces & JOINT_SPACE_BIT_MOTOR)
-        return False
+        return bool(self.supported_joint_spaces & _JOINT_SPACE_MASK.get(space, 0))
 
 
 @dataclass(frozen=True, slots=True)

@@ -424,7 +424,7 @@ class SdkTraceTests(unittest.TestCase):
         self.assertGreater(sum(p['invalid_events'] for p in summary['producer_issues']), 0)
 
     def test_cold_info_keeps_unknown_ranges_without_extra_discovery_or_zero_fabrication(self):
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         from body_fixtures import joint_with_limits
         joint = joint_with_limits(reply.info.body.virtual_joints[0], valid_limits=0,
                                   q_min=float('nan'), q_max=float('nan'))
@@ -626,9 +626,9 @@ class SdkTraceTests(unittest.TestCase):
     def test_native_array_capture_avoids_lazy_joint_materialization_and_owns_snapshot(self):
         import numpy as np
         from locomotion_aorta.state_arrays import BodyStateArrays, decode_body_state_arrays
-        from test_body_codec import make_state
+        from wire_body_fixtures import make_state
         state = decode_body_state_arrays(make_state()[0])
-        values = np.nan_to_num(state.q.copy())  # Explicit synthetic finite capture input.
+        values = np.nan_to_num(state.virtual_q.copy())  # Explicit synthetic finite capture input.
         class BufferOnly(np.ndarray):
             def __iter__(self):
                 raise AssertionError('Python array iteration')

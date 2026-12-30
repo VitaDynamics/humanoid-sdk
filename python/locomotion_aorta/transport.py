@@ -7,13 +7,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from ._body_codec import create_body_cmd, decode_body_state, decode_robot_info_response
-from .body_types import (
-    BODY_CMD_PROTOCOL_VERSION,
-    BodyCmd,
-    BodyCmdAction,
-    GetRobotInfoResponse,
-)
+from ._body_codec import decode_body_state, decode_robot_info_response
+from .body_types import BodyCmd, GetRobotInfoResponse
 from .types import (
     ControlAck,
     ControlOperation,
@@ -97,7 +92,6 @@ class Transport(Protocol):
 class _AortaBindings:
     aorta: Any
     control_request_module: Any
-    body_cmd_module: Any
     control_request_schema_meta: Any
     body_cmd_schema_meta: Any
     body_state_decoder: Callable[[bytes], Any]
@@ -300,53 +294,10 @@ def _load_aorta_bindings() -> _AortaBindings:
     control_ack = importlib.import_module("locomotion_sdk.ControlAck")
     control_status = importlib.import_module("locomotion_sdk.ControlStatus")
     body_state = importlib.import_module("lowlevel.BodyState")
-    body_cmd = importlib.import_module("lowlevel.BodyCmd")
-    body_info = importlib.import_module("lowlevel.BodyInfo")
     info_response = importlib.import_module("aorta.services.humanoid_locomotion.GetRobotInfoResponse")
-    # Reject the retired binding surface before opening a node. This only
-    # checks the APIs used below; same-source BFBS and native ABI gates remain.
-    required = (
-        (control_request, 'ControlRequest', ('GetRootAs', 'RuntimeId', 'LayoutFingerprint', 'JointSpace')),
-        (control_ack, 'ControlAck', ('GetRootAs', 'RuntimeId', 'ClientId', 'ControlId', 'JointSpace')),
-        (control_status, 'ControlStatus', ('GetRootAs', 'RuntimeId', 'ClientId', 'ControlId', 'Generation', 'ActiveJointSpace')),
-        (body_state, 'BodyState', ('GetRootAs', 'RuntimeId', 'MotorJoints', 'VirtualJoints',
-                                     'VirtualJointValidMask', 'TsHwBaseUs', 'AppliedPolicyId')),
-        (body_cmd, 'BodyCmd', ('GetRootAs', 'RuntimeId', 'ControlId', 'Joints', 'JointSpace',
-                                 'LayoutFingerprint', 'InferDurationUs', 'InputStateTsUs')),
-        (body_info, 'BodyInfo', ('LayoutFingerprint', 'MotorJoints', 'VirtualJoints',
-                                   'ParallelMechanisms', 'SupportedJointSpaces', 'Policies')),
-        (info_response, 'GetRobotInfoResponse', ('GetRootAs', 'RuntimeId', 'Info')),
-    )
-    for module, root, methods in required:
-        view = getattr(module, root, None)
-        for method in methods:
-            if not callable(getattr(view, method, None)):
-                raise AortaBindingsUnavailableError('missing generated binding: ' + root + '.' + method)
-    for module, name in ((control_request, 'ControlRequestAddRuntimeId'),
-                         (control_request, 'ControlRequestAddLayoutFingerprint'),
-                         (body_cmd, 'BodyCmdAddRuntimeId'),
-                         (body_cmd, 'BodyCmdAddControlId')):
-        if not callable(getattr(module, name, None)):
-            raise AortaBindingsUnavailableError('missing generated binding: ' + name)
-    for module, root, name in (
-            (body_cmd, 'BodyCmd', 'DescriptorRef'),
-            (body_state, 'BodyState', 'DescriptorRef'),
-            (body_state, 'BodyState', 'RosterVersion'),
-            (body_state, 'BodyState', 'AttitudeValid'),
-            (body_state, 'BodyState', 'AppliedKeyValid'),
-            (body_state, 'BodyState', 'TsControlUs'),
-            (body_state, 'BodyState', 'AssociationSourceType'),
-            (body_info, 'BodyInfo', 'RosterVersion'),
-            (info_response, 'GetRobotInfoResponse', 'DescriptorRef'),
-            (control_request, 'ControlRequest', 'RequestedLeaseMs'),
-            (control_ack, 'ControlAck', 'LeaseDeadlineMonotonicNs'),
-            (control_status, 'ControlStatus', 'LeaseDeadlineMonotonicNs')):
-        if hasattr(getattr(module, root), name):
-            raise AortaBindingsUnavailableError('retired generated binding: ' + root + '.' + name)
     return _AortaBindings(
         aorta=aorta,
         control_request_module=control_request,
-        body_cmd_module=body_cmd,
         control_request_schema_meta=importlib.import_module(
             "control_request_schema_meta"
         ),
@@ -376,8 +327,6 @@ def _fill_control_request(
         raise ValueError('COMMIT requires a nonzero control_id')
     if not request.runtime_id:
         raise ValueError('runtime_id must be nonzero')
-    if request.protocol_version != PROTOCOL_VERSION:
-        raise ValueError('ControlRequest requires protocol version 5')
     if request.operation == ControlOperation.PREPARE and request.joint_space not in (
             JointSpace.VIRTUAL, JointSpace.MOTOR):
         raise ValueError('PREPARE requires a known joint space')
@@ -396,43 +345,6 @@ def _fill_control_request(
     module.ControlRequestAddLayoutFingerprint(builder, request.layout_fingerprint)
     module.ControlRequestAddJointSpace(builder, request.joint_space)
     return module.ControlRequestEnd(builder)
-
-
-def _fill_body_cmd(
-    bindings: _AortaBindings, command: BodyCmd, builder: Any, header: int,
-) -> int:
-    module = bindings.body_cmd_module
-    if (type(command.protocol_version) is not int
-            or command.protocol_version != BODY_CMD_PROTOCOL_VERSION
-            or command.joint_space not in (JointSpace.VIRTUAL, JointSpace.MOTOR)
-            or type(command.runtime_id) is not int or not 0 < command.runtime_id < 2**64
-            or type(command.control_id) is not int or not 0 < command.control_id < 2**64):
-        raise ValueError('BodyCmd requires v6, a known joint space and nonzero runtime/control IDs')
-    joints = create_body_cmd(builder, command.joints)
-    previous = builder.forceDefaults
-    try:
-        module.BodyCmdStart(builder)
-        module.BodyCmdAddAortaHeader(builder, header)
-        module.BodyCmdAddJoints(builder, joints)
-        builder.ForceDefaults(True)
-        for name in ("protocol_version", "session_id", "sequence", "input_state_id",
-                     "input_state_ts_us", "ts_client_created_us", "ts_client_send_us",
-                     "layout_fingerprint", "infer_duration_us", "joint_space"):
-            getter = ''.join(part.capitalize() for part in name.split('_'))
-            getattr(module, 'BodyCmdAdd' + getter)(builder, getattr(command, name))
-        module.BodyCmdAddAction(builder, command.action)
-        from lowlevel.RootQuatWxyz import CreateRootQuatWxyz
-        quat = command.root_quat
-        if quat is None:
-            if command.action == BodyCmdAction.HUMANOID_TRACKING:
-                raise ValueError('tracking BodyCmd requires root_quat')
-            quat = (1.0, 0.0, 0.0, 0.0)  # ignored by EXTERNAL; valid fixed struct
-        module.BodyCmdAddRootQuat(builder, CreateRootQuatWxyz(builder, *quat))
-        module.BodyCmdAddRuntimeId(builder, command.runtime_id)
-        module.BodyCmdAddControlId(builder, command.control_id)
-        return module.BodyCmdEnd(builder)
-    finally:
-        builder.ForceDefaults(previous)
 
 
 def _fill_robot_info_request(module: Any, builder: Any, header: int) -> int:

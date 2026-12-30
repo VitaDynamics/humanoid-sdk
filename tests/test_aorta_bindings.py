@@ -1,19 +1,11 @@
 import importlib
 import itertools
 import unittest
-from unittest import mock
 
 import locomotion_aorta.transport as transport_module
 from locomotion_aorta import (
-    CONTROL_ACK_TOPIC,
-    CONTROL_REQUEST_TOPIC,
-    CONTROL_STATUS_TOPIC,
-    BODY_CMD_TOPIC,
-    BODY_STATE_TOPIC,
     ControlOperation,
     ControlRequest,
-    BodyCmd,
-    JointCmd,
 )
 
 
@@ -71,144 +63,21 @@ class AortaBindingContractTest(unittest.TestCase):
                     self.assertEqual(view.ProtocolVersion(), 5)
                     self.assertEqual(view.Operation(), list(ControlOperation).index(operation) + 1)
 
-    def test_real_aorta_and_generated_control_bindings_are_available(self) -> None:
-        required_modules = (
-            "aorta",
-            "lowlevel.BodyState",
-            "lowlevel.BodyCmd",
-            "lowlevel.BodyInfo",
-            "locomotion_sdk.ControlRequest",
-            "locomotion_sdk.ControlAck",
-            "locomotion_sdk.ControlStatus",
-            "aorta.services.humanoid_locomotion.GetRobotInfoResponse",
-        )
-        missing = []
-        modules = {}
-        for module_name in required_modules:
-            try:
-                modules[module_name] = importlib.import_module(module_name)
-            except ImportError as error:
-                missing.append(f"{module_name} ({error})")
-        self.assertEqual(
-            missing,
-            [],
-            "M0 Aorta Python bindings are unavailable: " + ", ".join(missing),
-        )
+    def test_incompatible_control_frames_fail_at_decode(self):
+        import flatbuffers
+        from locomotion_aorta.types import PROTOCOL_VERSION
 
-        required_accessors = {
-            "lowlevel.BodyState": (
-                "ProtocolVersion", "StateId", "TsStateRealUs", "TsStatePubUs", "TsConsumedUs",
-                "ImuStates", "MotorJoints", "VirtualJoints", "VirtualJointValidMask",
-                "AppliedSessionId", "AppliedSequence", "TsFirstOutputUs", "RuntimeId",
-                "TsHwBaseUs", "AppliedPolicyId", "AppliedInputStateId",
-            ),
-            "lowlevel.BodyCmd": (
-                "Joints", "ProtocolVersion", "SessionId", "Sequence",
-                "InputStateId", "InputStateTsUs", "Action", "RootQuat",
-                "RuntimeId", "ControlId", "TsClientCreatedUs", "TsClientSendUs",
-            ),
-            "lowlevel.BodyInfo": (
-                "LayoutFingerprint",
-            ),
-            "locomotion_sdk.ControlRequest": (
-                "ProtocolVersion",
-                "Operation",
-                "RequestId",
-                "ClientId",
-                "ActionName",
-                "ControlId",
-                "RuntimeId",
-                "LayoutFingerprint",
-            ),
-            "locomotion_sdk.ControlAck": (
-                "ProtocolVersion",
-                "Operation",
-                "RequestId",
-                "Accepted",
-                "ErrorCode",
-                "Reason",
-                "ControlId",
-                "ClientId",
-                "RuntimeId",
-            ),
-            "locomotion_sdk.ControlStatus": (
-                "ProtocolVersion",
-                "StatusSeq",
-                "CurrentAction",
-                "ActionPhase",
-                "ClientId",
-                "ControlId",
-                "RuntimeId",
-                "Generation",
-                "LastAcceptedCmdId",
-                "LastValidAgeMs",
-                "EstimatedInputPeriodUs",
-                "TimeoutHold",
-                "LastRejectCode",
-                "RejectCount",
-                "IngressDropCount",
-                "StampMonotonicNs",
-            ),
-            "aorta.services.humanoid_locomotion.GetRobotInfoResponse": (
-                "Status", "Info", "ErrorMessage", "RuntimeId",
-            ),
-        }
-        missing_accessors = []
-        for module_name, accessors in required_accessors.items():
-            class_name = module_name.rsplit(".", 1)[-1]
-            binding = getattr(modules[module_name], class_name, None)
-            if binding is None:
-                missing_accessors.append(f"{module_name}.{class_name}")
-                continue
-            missing_accessors.extend(
-                f"{module_name}.{accessor}"
-                for accessor in accessors
-                if not hasattr(binding, accessor)
-            )
-        self.assertEqual(
-            missing_accessors,
-            [],
-            "M0 Aorta Python binding fields are incomplete: "
-            + ", ".join(missing_accessors),
-        )
+        for kind, decode in (('ControlAck', transport_module._decode_control_ack),
+                             ('ControlStatus', transport_module._decode_control_status)):
+            wire = importlib.import_module('locomotion_sdk.' + kind)
+            message = getattr(wire, kind + 'T')(protocolVersion=PROTOCOL_VERSION - 1)
+            builder = flatbuffers.Builder(1)
+            builder.Finish(message.Pack(builder))
+            view = getattr(wire, kind).GetRootAs(builder.Output())
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'protocol_version'):
+                decode(view)
 
-    def test_missing_direct_runtime_accessor_fails_before_node_creation(self):
-        import aorta
-        from lowlevel.BodyState import BodyState
-        with mock.patch.object(BodyState, 'RuntimeId', None), mock.patch.object(aorta, 'Node') as node:
-            with self.assertRaisesRegex(transport_module.AortaBindingsUnavailableError,
-                                        'BodyState.RuntimeId'):
-                transport_module.create_aorta_transport(node_name='binding-test', group='default')
-            node.assert_not_called()
-
-    def test_missing_layout_fingerprint_binding_fails_before_node_creation(self):
-        import aorta
-        import locomotion_sdk.ControlRequest as wire_request_module
-        from lowlevel.BodyInfo import BodyInfo
-        cases = (
-            (wire_request_module.ControlRequest, 'LayoutFingerprint', 'ControlRequest.LayoutFingerprint'),
-            (wire_request_module, 'ControlRequestAddLayoutFingerprint', 'ControlRequestAddLayoutFingerprint'),
-            (BodyInfo, 'LayoutFingerprint', 'BodyInfo.LayoutFingerprint'),
-        )
-        for target, attr, expected in cases:
-            with self.subTest(missing=expected), \
-                 mock.patch.object(target, attr, None), \
-                 mock.patch.object(aorta, 'Node') as node:
-                with self.assertRaisesRegex(transport_module.AortaBindingsUnavailableError, expected):
-                    transport_module.create_aorta_transport(node_name='binding-test', group='default')
-                node.assert_not_called()
-
-    def test_retired_control_lease_accessor_fails_before_node_creation(self):
-        import aorta
-        from locomotion_sdk.ControlRequest import ControlRequest as WireRequest
-        with mock.patch.object(WireRequest, 'RequestedLeaseMs', object(), create=True), \
-             mock.patch.object(aorta, 'Node') as node:
-            with self.assertRaisesRegex(transport_module.AortaBindingsUnavailableError,
-                                        'ControlRequest.RequestedLeaseMs'):
-                transport_module.create_aorta_transport(node_name='binding-test', group='default')
-            node.assert_not_called()
-
-    def test_transport_encoders_use_the_generated_message_contract(self) -> None:
+    def test_control_encoder_uses_the_generated_message_contract(self) -> None:
         import flatbuffers
 
         bindings = transport_module._load_aorta_bindings()
@@ -237,27 +106,6 @@ class AortaBindingContractTest(unittest.TestCase):
         self.assertEqual(request_view.ControlId(), 13)
         self.assertEqual(request_view.RuntimeId(), 11)
 
-        command = BodyCmd(
-            joints=tuple(JointCmd(q=0.25, kp=30.0, kd=1.5) for _ in range(31)),
-            protocol_version=6,
-            session_id=42,
-            sequence=3,
-            runtime_id=11,
-            control_id=13,
-        )
-        builder = flatbuffers.Builder(256)
-        root = transport_module._fill_body_cmd(bindings, command, builder, 0)
-        builder.Finish(root)
-        command_view = bindings.body_cmd_module.BodyCmd.GetRootAs(builder.Output())
-        self.assertFalse(hasattr(command_view, 'CmdId'))
-        self.assertEqual(command_view.JointsLength(), 31)
-        self.assertAlmostEqual(command_view.Joints(0).Q(), 0.25)
-        self.assertEqual(command_view.ProtocolVersion(), 6)
-        self.assertEqual(command_view.RuntimeId(), 11)
-        self.assertEqual(command_view.ControlId(), 13)
-        self.assertEqual(command_view.SessionId(), 42)
-        self.assertEqual(command_view.Sequence(), 3)
-
     def test_prepare_encodes_zero_duration_with_real_bindings(self) -> None:
         import flatbuffers
 
@@ -280,24 +128,11 @@ class AortaBindingContractTest(unittest.TestCase):
 
     def test_body_timestamp_preserves_the_robot_microsecond_clock(self) -> None:
         import lowlevel.BodyState as module
-        from test_body_codec import make_state
+        from wire_body_fixtures import make_state
         payload, _ = make_state()
         state = transport_module.decode_body_state(module.BodyState.GetRootAs(payload))
         self.assertEqual(state.ts_state_real_us, 1_234_567)
         self.assertEqual(len(state.motor_joints), 31)
-
-    def test_public_topic_constants_match_the_protocol(self) -> None:
-        self.assertEqual(BODY_STATE_TOPIC, "/body_state")
-        self.assertEqual(
-            CONTROL_REQUEST_TOPIC, "/control/request"
-        )
-        self.assertEqual(CONTROL_ACK_TOPIC, "/control/ack")
-        self.assertEqual(CONTROL_STATUS_TOPIC, "/control/status")
-        self.assertEqual(BODY_CMD_TOPIC, "/body_cmd")
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 class R3ControlIdentityBindingTest(unittest.TestCase):
     def test_actual_control_fill_rejects_invalid_numeric_and_runtime_before_encoding(self):

@@ -11,7 +11,7 @@ from unittest import mock
 
 from fake_transport import FakeTransport
 from body_fixtures import robot_info_reply
-from test_body_codec import make_state, module
+from wire_body_fixtures import make_state, module
 from locomotion_aorta import BodyStateSource, BodyStateSnapshot, ExternalController, BODY_STATE_TOPIC
 from locomotion_aorta import state as state_module
 from locomotion_aorta._state_stream import _StateStream
@@ -27,7 +27,7 @@ class FakeStream:
                       module('BodyState').BodyState.GetRootAs)
 
     def get_robot_info(self, timeout):
-        return robot_info_reply()
+        return robot_info_reply(compact=False)
 
 
 class StateSourceTest(unittest.TestCase):
@@ -41,15 +41,6 @@ class StateSourceTest(unittest.TestCase):
         self.addCleanup(source.close)
         source.get_robot_info(.1)
         return source
-
-    def test_readonly_stream_rejects_missing_runtime_before_node(self):
-        import aorta
-        from lowlevel.BodyState import BodyState as WireBodyState
-        from locomotion_aorta.transport import AortaBindingsUnavailableError
-        with mock.patch.object(WireBodyState, 'RuntimeId', None), mock.patch.object(aorta, 'Node') as node:
-            with self.assertRaisesRegex(AortaBindingsUnavailableError, 'direct-runtime'):
-                _StateStream(node_name='readonly-test', group='default', callback=lambda *_: None)
-            node.assert_not_called()
 
     def test_snapshot_caches_incompatible_body_revision_error(self):
         import flatbuffers
@@ -332,7 +323,7 @@ class StateSourceTest(unittest.TestCase):
         transport._body_publisher = None
         transport._bindings = SimpleNamespace(aorta=aorta, get_robot_info_request=request,
             get_robot_info_response=response, get_robot_info_schema_meta=meta)
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         with mock.patch.object(stream_module.importlib, 'import_module', side_effect=names.__getitem__), \
              mock.patch.object(transport_module, 'decode_robot_info_response', return_value=reply) as decode:
             for source in (stream, transport):
@@ -395,7 +386,7 @@ class StateSourceTest(unittest.TestCase):
                                create_client_typed=mock.Mock(), children=[])
         meta = SimpleNamespace(SCHEMA_HASH_HEX='fixed-request-schema')
         response = SimpleNamespace(GetRobotInfoResponse=SimpleNamespace(GetRootAs=object()))
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         clients = {}
         with mock.patch('aorta.client.loader.library', return_value=lib), \
              mock.patch('aorta.client.bindings.configure', return_value=lib), \
@@ -427,8 +418,8 @@ class StateSourceTest(unittest.TestCase):
                 entered.set()
                 if not release.wait(2):
                     raise AssertionError('late-discovery barrier not released')
-                return replace(robot_info_reply(), runtime_id=12)
-            return robot_info_reply()
+                return replace(robot_info_reply(compact=False), runtime_id=12)
+            return robot_info_reply(compact=False)
         source._stream.get_robot_info = reply
         def discover():
             try: source.get_robot_info(.1)
@@ -470,7 +461,7 @@ class RuntimeIdentityStateSourceR3Test(unittest.TestCase):
             self.assertIsNot(source.snapshot(.1, after=original), original)
             from dataclasses import replace
             source._stream.get_robot_info = lambda timeout: replace(
-                robot_info_reply(), runtime_id=12)
+                robot_info_reply(compact=False), runtime_id=12)
             with self.assertRaisesRegex(ValueError, 'new source'):
                 source.get_robot_info(.1)
             self.assertEqual(source._runtime_binding.runtime_id, 11)

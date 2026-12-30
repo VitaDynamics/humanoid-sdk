@@ -16,7 +16,7 @@ sys.path[:0]=[str(ROOT/'tests'),str(ROOT/'benchmarks/latency')]
 def publisher(directory,session):
     import aorta,body_state_schema_meta,get_robot_info_schema_meta
     from decode_fixtures import state_object,pack_state
-    from test_body_codec import wire_body_info
+    from wire_body_fixtures import wire_body_info
     from lowlevel.ee.EndEffectorCapability import EndEffectorCapabilityT
     from lowlevel.RobotInfo import RobotInfoT
     from aorta.services.humanoid_locomotion.GetRobotInfoRequest import GetRobotInfoRequest

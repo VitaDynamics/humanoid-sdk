@@ -3,7 +3,11 @@ import json
 import math
 from pathlib import Path
 
-from locomotion_aorta import BodyCmd, JointCmd, BodyCmdAction
+from locomotion_aorta import BODY_SLOTS, BodyCmd, JointCmd, BodyCmdAction
+from locomotion_aorta.body_types import _BODY_FIELD_Q, _BODY_FIELD_KP, _BODY_FIELD_KD
+
+_ACTIVE_JOINT_COUNT = 30
+_POSITION_CONTROL_FIELDS = _BODY_FIELD_Q | _BODY_FIELD_KP | _BODY_FIELD_KD
 
 
 class FixedStandPose:
@@ -11,11 +15,9 @@ class FixedStandPose:
         self.profile = json.loads(Path(__file__).with_name('fixed_stand_profile.json').read_text())
         self.info = info
         names = tuple(info.virtual_joint_names)
-        if (len(names) != 31 or len(set(names)) != 31 or len(info.virtual_joints) != 31
-                or any(cap.index != i for i, cap in enumerate(info.virtual_joints))):
-            raise ValueError('FIXED_STAND requires the unique public 31 roster')
         self.targets = frozenset(self.profile['joint_gains'])
-        if len(self.targets) != 30 or not self.targets.issubset(names):
+        if (len(names) != BODY_SLOTS or len(self.targets) != _ACTIVE_JOINT_COUNT
+                or not self.targets.issubset(names)):
             raise ValueError('FIXED_STAND requires its full 30-joint profile')
         unavailable = [name for name, cap in zip(names, info.virtual_joints)
                        if name in self.targets and cap.is_mock]
@@ -25,9 +27,8 @@ class FixedStandPose:
         for name, cap in zip(names, info.virtual_joints):
             if name not in self.targets:
                 continue
-            if (cap.limits.supported_fields & 0x19 != 0x19 or not cap.limits.valid_limits & 1
-                    or not math.isfinite(cap.limits.q_min)
-                    or not math.isfinite(cap.limits.q_max) or cap.limits.q_min > cap.limits.q_max):
+            if (cap.limits is None or cap.limits.supported_fields & _POSITION_CONTROL_FIELDS != _POSITION_CONTROL_FIELDS
+                    or not cap.limits.valid_limits & _BODY_FIELD_Q):
                 problems.append(f'{name}: valid q range unavailable')
             elif not cap.limits.q_min <= 0.0 <= cap.limits.q_max:
                 problems.append(f'{name}: zero outside [{cap.limits.q_min}, {cap.limits.q_max}]')
@@ -38,7 +39,7 @@ class FixedStandPose:
         if not math.isfinite(position_limit_tolerance_rad) or position_limit_tolerance_rad < 0:
             raise ValueError('position limit tolerance must be finite and nonnegative')
         values = []
-        positions = state.q
+        positions = state.virtual_q
         if len(positions) != len(self.info.virtual_joints):
             raise ValueError('BodyState differs from Info roster')
         for name, cap, q in zip(self.info.virtual_joint_names, self.info.virtual_joints, positions):

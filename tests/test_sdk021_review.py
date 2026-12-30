@@ -324,7 +324,7 @@ class VelocityReviewTest(unittest.TestCase):
             phase=S(value='IDLE'), generation=0)
         transport.publishers = {}
         from test_examples import example_robot_info_reply
-        controller.get_robot_info.return_value = example_robot_info_reply()
+        controller.get_robot_info.return_value = example_robot_info_reply(compact=False)
         controller.exit_external.return_value = S(current_action='PASSIVE', phase=S(value='IDLE'))
         directions.read.return_value = __import__("test_velocity_mode").joy_sample()
         before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}

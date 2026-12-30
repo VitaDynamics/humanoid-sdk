@@ -171,24 +171,16 @@ class BrainCoCaptureTest(unittest.TestCase):
         self.assertEqual(rows[-1]["transport_loss"], "not_measured")
 
     def test_callback_capture_keeps_body_command_burst_in_order(self):
-        import flatbuffers
-        from locomotion_aorta._body_codec import create_body_cmd
-        from locomotion_aorta import JointCmd
-        from lowlevel import BodyCmd
+        from dataclasses import replace
+        from wire_body_fixtures import encode, make_command
         node = self.fake_node()
         original = node.create_subscriber_typed
         def subscribe(decoder, topic, callback, **kwargs):
             original(decoder, topic, callback, **kwargs)
             if topic == capture.TOPICS['body_cmd']:
                 for sequence in range(5):
-                    builder = flatbuffers.Builder(1024)
-                    joints = create_body_cmd(builder, (JointCmd(),) * 31)
-                    BodyCmd.BodyCmdStart(builder)
-                    BodyCmd.BodyCmdAddJoints(builder, joints)
-                    BodyCmd.BodyCmdAddProtocolVersion(builder, 6)
-                    BodyCmd.BodyCmdAddSequence(builder, sequence)
-                    builder.Finish(BodyCmd.BodyCmdEnd(builder))
-                    callback(bytes(builder.Output()), SimpleNamespace(sequence=sequence))
+                    payload = encode(replace(make_command(), sequence=sequence))
+                    callback(payload, SimpleNamespace(sequence=sequence))
         node.create_subscriber_typed = subscribe
         output = self.path / 'burst'
         capture.capture_live(output, metadata(), .04, node_factory=lambda *a: node,
@@ -357,7 +349,7 @@ class BrainCoCaptureTest(unittest.TestCase):
 
 class PublicBodyCaptureTest(unittest.TestCase):
     def test_current_body_state_keeps_slot_order_errors_and_nonfinite_null(self):
-        from test_body_codec import make_state
+        from wire_body_fixtures import make_state
         data, _ = make_state()
         row = capture.decode('body_state',data,capture.load_bindings())
         self.assertEqual(len(row['motor_joints']),31)
@@ -371,7 +363,7 @@ class PublicBodyCaptureTest(unittest.TestCase):
         self.assertEqual(row['ts_state_real_us'],1_234_567)
 
     def test_current_command_keeps_action_and_body_causality_without_mode(self):
-        from test_body_codec import make_command, encode
+        from wire_body_fixtures import make_command, encode
         from locomotion_aorta import BodyCmdAction
         row=capture.decode('body_cmd',encode(make_command()),capture.load_bindings())
         self.assertNotIn('cmd_id', row)

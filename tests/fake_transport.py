@@ -55,7 +55,7 @@ class FakeTransport:
 
     def get_robot_info(self, timeout):
         from body_fixtures import robot_info_reply
-        return robot_info_reply()
+        return robot_info_reply(compact=False)
 
     def close(self) -> None:
         self.closed = True

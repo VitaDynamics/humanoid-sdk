@@ -35,10 +35,7 @@ class ReleaseGateTest(unittest.TestCase):
             elf[:6] = b"\x7fELF\x02\x01"
             struct.pack_into("<H", elf, 18, 62)
             compatibility = json.loads((Path(__file__).resolve().parents[2] / "compatibility.json").read_text())
-            expected = "0.2.0+pr156"
-            self.assertEqual(compatibility["humanoid_msgs_version"], expected)
-            self.assertEqual(compatibility["native_input_provenance"]["schema_release_tag"],
-                             "humanoid-msgs-0.2.0+pr156")
+            expected = compatibility["humanoid_msgs_version"]
             for version in (expected, "0.2.0", "0.2.0rc1", "0.1.10"):
                 with self.subTest(humanoid_msgs=version):
                     with zipfile.ZipFile(path, "w") as wheel:

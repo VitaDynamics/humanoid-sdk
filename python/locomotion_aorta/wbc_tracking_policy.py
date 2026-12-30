@@ -266,9 +266,10 @@ class WbcTrackingPolicy:
 
     def state(self, state):
         from .state_arrays import BodyStateArrays
+        from .body_types import BODY_SLOTS
         if isinstance(state, BodyStateArrays):
-            if len(state.q) != 31 or not state.hip_attitude_valid:
-                raise ValueError('expected 31-slot feedback with valid HIP attitude')
+            if len(state.virtual_q) != BODY_SLOTS:
+                raise ValueError('unexpected virtual joint count')
             indices = np.flatnonzero(state.imu_location == HIP)
             if len(indices) != 1:
                 raise ValueError('one healthy HIP IMU is required; TRUNK is not a fallback')
@@ -277,11 +278,11 @@ class WbcTrackingPolicy:
                 raise ValueError('one healthy HIP IMU is required; TRUNK is not a fallback')
             quat = quaternion(state.imu_values[i, :4])
             gyro = finite(state.imu_values[i, 4:7], 'HIP gyroscope')
-            q = finite(state.q[self.mapping], 'joint position')
-            dq = finite(state.dq[self.mapping], 'joint velocity')
+            q = finite(state.virtual_q[self.mapping], 'joint position')
+            dq = finite(state.virtual_dq[self.mapping], 'joint velocity')
         else:
-            if len(state.virtual_joints) != 31 or not state.hip_attitude_valid:
-                raise ValueError('expected 31-slot feedback with valid HIP attitude')
+            if len(state.virtual_joints) != BODY_SLOTS:
+                raise ValueError('unexpected virtual joint count')
             hip = [x for x in state.imu_states if x.location == HIP]
             if len(hip) != 1 or hip[0].status != SAMPLE_OK:
                 raise ValueError('one healthy HIP IMU is required; TRUNK is not a fallback')

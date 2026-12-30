@@ -61,7 +61,7 @@ int main() {
   assert(p.RequestControl(unsupported, 999).error == kControlErrorUnsupportedJointSpace);
   auto prep = p.RequestControl(r, 1000);
   assert(prep.accepted && prep.control_id != 0 && prep.runtime == 10);
-  assert(prep.joint_space == kVirtualSpace);
+  assert(prep.joint_space == lowlevel::JointSpace_VIRTUAL);
   auto foreign_runtime = r;
   foreign_runtime.runtime = 11;
   assert(p.RequestControl(foreign_runtime, 1000).error == 1005);
@@ -98,7 +98,7 @@ int main() {
   wrong_body.layout_fingerprint = 0;
   assert(!p.Accept(wrong_body, 1009));
   wrong_body = cmd;
-  wrong_body.joint_space = kMotorSpace;
+  wrong_body.joint_space = lowlevel::JointSpace_MOTOR;
   assert(!p.Accept(wrong_body, 1009));
   wrong_body = cmd;
   wrong_body.runtime = 11;

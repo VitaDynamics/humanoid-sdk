@@ -19,7 +19,7 @@ from test_teleop_policy import NAMES
 
 
 def body_info():
-    info = named_roster(robot_info_reply().info.body, NAMES)
+    info = named_roster(robot_info_reply(compact=False).info.body, NAMES)
     caps = list(info.virtual_joints)
     for i in (4, 5, 10, 11):
         caps[i] = joint_with_limits(caps[i], valid_limits=1,
@@ -35,7 +35,7 @@ class ZeroPoseTest(unittest.TestCase):
         clock = clock or FakeClock()
         c = RecordingController(clock, **options)
         self.addCleanup(c.close)
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         selected = info or body_info()
         c.transport.get_robot_info = lambda timeout: replace(
             reply, runtime_id=100, info=replace(reply.info, body=selected))
@@ -211,7 +211,7 @@ class ZeroPoseTest(unittest.TestCase):
         info = replace(info, virtual_joints=tuple(caps))
         positions = [0.] * 31
         positions[29] = .501
-        state = SimpleNamespace(hip_attitude_valid=True, q=positions, dq=(0.,)*31,
+        state = SimpleNamespace(hip_attitude_valid=True, virtual_q=positions, virtual_dq=(0.,)*31,
                                 motor_error_code=(0,)*31, virtual_joint_valid_mask=(1<<31)-1)
         with self.assertRaises(RuntimeError):
             body._validate_body_state(state, body_info=info, require_stationary=False)
@@ -226,7 +226,7 @@ class ZeroPoseTest(unittest.TestCase):
 
     def test_invalid_tolerance_and_invalid_measured_values_are_rejected(self):
         info = body_info()
-        state = SimpleNamespace(hip_attitude_valid=True, q=(0.,)*31, dq=(0.,)*31,
+        state = SimpleNamespace(hip_attitude_valid=True, virtual_q=(0.,)*31, virtual_dq=(0.,)*31,
                                 motor_error_code=(0,)*31, virtual_joint_valid_mask=(1<<31)-1)
         plan = FixedStandPose(info)
         for tolerance in (-.01, float('nan'), float('inf')):
@@ -240,7 +240,7 @@ class ZeroPoseTest(unittest.TestCase):
             with self.subTest(measured=invalid):
                 positions = [0.] * 31
                 positions[29] = invalid
-                state.q = positions
+                state.virtual_q = positions
                 with self.assertRaises(RuntimeError):
                     body._validate_body_state(state, body_info=info, require_stationary=False,
                                               position_limit_tolerance_rad=math.radians(3))

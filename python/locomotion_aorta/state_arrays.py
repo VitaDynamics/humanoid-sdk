@@ -62,14 +62,6 @@ class BodyStateArrays:
         return self.ts_state_real_us * 1000
 
     @property
-    def q(self):
-        return self.virtual_q
-
-    @property
-    def dq(self):
-        return self.virtual_dq
-
-    @property
     def hip_attitude_valid(self) -> bool:
         return any(location == BodyImuLocation.HIP and status == BodySampleStatus.OK
                    for location, status in zip(self.imu_location, self.imu_status))

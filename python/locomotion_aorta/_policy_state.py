@@ -1,6 +1,5 @@
 """Shared public-body policy input; no inference or control ownership."""
 from dataclasses import dataclass, fields
-import math
 from .body_types import BodyState, BODY_SLOTS, _BODY_FIELD_Q, _BODY_FIELD_KP, _BODY_FIELD_KD
 
 ASAMPLE_BODY_JOINT_NAMES = (
@@ -44,12 +43,9 @@ def body_joint_order(body_info=None, *, required_names=()):
     missing = [name for name in required_names if name not in names]
     if missing:
         raise ValueError('get_robot_info roster is missing joints: ' + ', '.join(missing))
-    if len(names) != BODY_SLOTS or len(set(names)) != BODY_SLOTS:
+    if len(names) != BODY_SLOTS:
         raise ValueError("expected 31 unique public body joint names")
     if body_info is not None and required_names:
-        if (len(body_info.virtual_joints) != len(names)
-                or any(cap.index != i for i, cap in enumerate(body_info.virtual_joints))):
-            raise ValueError('get_robot_info capability count differs from roster')
         unavailable = [name for name in required_names if body_info.virtual_joints[names.index(name)].is_mock]
         if unavailable:
             raise ValueError('policy joints are unavailable: ' + ', '.join(unavailable))
@@ -71,10 +67,7 @@ def format_robot_info(response):
             or response.info is None or response.info.body is None):
         raise ValueError('validated robot Info and runtime_id are required')
     body = response.info.body
-    names = body_joint_order(body)
-    if (len(body.virtual_joints) != BODY_SLOTS
-            or any(cap.index != i for i, cap in enumerate(body.virtual_joints))):
-        raise ValueError('robot Info body capabilities do not match roster')
+    names = body.virtual_joint_names
     lines = [f'Body Info: status={response.status} reason={response.error_message}',
              'index name is_mock limits']
     units = (('q', 'rad'), ('dq', 'rad/s'), ('tau', 'N*m'),
@@ -87,10 +80,6 @@ def format_robot_info(response):
         for bit, (field, unit) in enumerate(units):
             if spec is not None and spec.valid_limits & (1 << bit):
                 low, high = getattr(spec, field + '_min'), getattr(spec, field + '_max')
-                if (isinstance(low, bool) or isinstance(high, bool)
-                        or not isinstance(low, (int, float)) or not isinstance(high, (int, float))
-                        or not math.isfinite(low) or not math.isfinite(high) or low > high):
-                    raise ValueError('invalid public limit: ' + field)
                 value = f'[{low}, {high}] {unit}'
             else:
                 value = 'unknown' if spec is not None and spec.supported_fields & (1 << bit) else 'unsupported'
@@ -103,35 +92,39 @@ def format_robot_info(response):
         lines.append(f'{label}: is_mock={endpoint.is_mock} ready={endpoint.ready} '
                      f'status={endpoint.status} reason={endpoint.reason}')
         if endpoint.info is not None:
-            from ._end_effector_codec import validate_info
-            from .end_effector_types import Field, TorqueDomain, _POSITION_DOMAIN_UNITS
-
-            info = endpoint.info
-            validate_info(info)
-            if info.runtime_id != response.runtime_id or info.side != endpoint.side:
-                raise ValueError('endpoint Info runtime_id/side differs from service reply')
-            for i, name in enumerate(info.axis_names):
-                position_unit = _POSITION_DOMAIN_UNITS.get(info.position_domain[i], 'unknown unit')
-                velocity_unit = position_unit + '/s' if position_unit != 'unknown unit' else 'unknown unit'
-                torque_unit = ('N*m' if info.torque_domain[i] in
-                               (TorqueDomain.JOINT_AXIS, TorqueDomain.MOTOR_SHAFT) else 'unknown unit')
-                specs = ((Field.POS, 'pos', 'pos_min', 'pos_max', position_unit),
-                         (Field.VEL, 'vel', 'vel_min', 'vel_max', velocity_unit),
-                         (Field.VEL_LIMIT, 'vel_limit', None, 'vel_limit_max', velocity_unit),
-                         (Field.TAU, 'tau', 'tau_min', 'tau_max', torque_unit),
-                         (Field.CURRENT, 'current', 'current_min', 'current_max', 'A'))
-                limits = []
-                for bit, field, lower, upper, unit in specs:
-                    if info.valid_limits[i] & bit:
-                        high = getattr(info, upper)[i]
-                        value = (f'<={high} {unit}' if lower is None else
-                                 f'[{getattr(info, lower)[i]}, {high}] {unit}')
-                    else:
-                        supported = info.supported_command_fields[i] | info.supported_state_fields[i]
-                        value = 'unknown' if supported & bit else 'unsupported'
-                    limits.append(f'{field}={value}')
-                lines.append(f'{label} {i} {name} is_mock={info.is_mock[i]} ' + ' '.join(limits))
+            lines.extend(_format_endpoint_limits(label, endpoint, response.runtime_id))
     return '\n'.join(lines)
+
+
+def _format_endpoint_limits(label, endpoint, runtime_id):
+    from ._end_effector_codec import validate_info
+    from .end_effector_types import Field, TorqueDomain, _POSITION_DOMAIN_UNITS
+
+    info = endpoint.info
+    validate_info(info)
+    if info.runtime_id != runtime_id or info.side != endpoint.side:
+        raise ValueError('endpoint Info runtime_id/side differs from service reply')
+    for i, name in enumerate(info.axis_names):
+        position_unit = _POSITION_DOMAIN_UNITS.get(info.position_domain[i], 'unknown unit')
+        velocity_unit = position_unit + '/s' if position_unit != 'unknown unit' else 'unknown unit'
+        torque_unit = ('N*m' if info.torque_domain[i] in
+                       (TorqueDomain.JOINT_AXIS, TorqueDomain.MOTOR_SHAFT) else 'unknown unit')
+        specs = ((Field.POS, 'pos', 'pos_min', 'pos_max', position_unit),
+                 (Field.VEL, 'vel', 'vel_min', 'vel_max', velocity_unit),
+                 (Field.VEL_LIMIT, 'vel_limit', None, 'vel_limit_max', velocity_unit),
+                 (Field.TAU, 'tau', 'tau_min', 'tau_max', torque_unit),
+                 (Field.CURRENT, 'current', 'current_min', 'current_max', 'A'))
+        limits = []
+        for bit, field, lower, upper, unit in specs:
+            if info.valid_limits[i] & bit:
+                high = getattr(info, upper)[i]
+                value = (f'<={high} {unit}' if lower is None else
+                         f'[{getattr(info, lower)[i]}, {high}] {unit}')
+            else:
+                supported = info.supported_command_fields[i] | info.supported_state_fields[i]
+                value = 'unknown' if supported & bit else 'unsupported'
+            limits.append(f'{field}={value}')
+        yield f'{label} {i} {name} is_mock={info.is_mock[i]} ' + ' '.join(limits)
 
 
 @dataclass(frozen=True, slots=True)

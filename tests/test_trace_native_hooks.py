@@ -14,7 +14,7 @@ from locomotion_aorta.state_arrays import decode_body_state_arrays
 from locomotion_aorta.trace import Trace, Kind, Outcome
 from locomotion_aorta.trace.reader import Reader
 from test_native_body_cmd import Publisher
-from test_body_codec import make_command, make_state
+from wire_body_fixtures import make_command, make_state
 from test_end_effector_codec import state_object, touch_object, pack
 import test_sdk_trace as sdk_cases
 

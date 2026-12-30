@@ -226,6 +226,8 @@ the input-state ID, input timestamp, staging delta and inference duration.
 
 ## Offline HTML and MCAP
 
+Body application correlation uses the policy identifier and applied command key in BodyState v4.
+
 After installing the matching wheel with its `trace` extra:
 
 ```bash

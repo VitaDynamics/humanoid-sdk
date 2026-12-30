@@ -65,7 +65,7 @@ def feedback_age_ns(state, monotonic_ns):
 def joint_columns(state):
     """Read virtual positions/velocities and physical motor errors."""
     if hasattr(state, 'motor_error_code'):
-        return state.q, state.dq, state.motor_error_code
+        return state.virtual_q, state.virtual_dq, state.motor_error_code
     return (tuple(j.q for j in state.virtual_joints),
             tuple(j.dq for j in state.virtual_joints),
             tuple(j.error_code for j in state.motor_joints))

@@ -13,6 +13,9 @@
 #if defined(PRODUCTION_MOCK_REQUEST_CODEC)
 #include "control_request_generated.h"
 namespace production_mock {
+const uint8_t kVirtualSpace = lowlevel::JointSpace_VIRTUAL;
+const uint8_t kMotorSpace = lowlevel::JointSpace_MOTOR;
+
 Request DecodeRequest(const std::vector<uint8_t>& bytes) {
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());
   if (!locomotion_sdk::VerifyControlRequestBuffer(verifier))
@@ -129,7 +132,7 @@ std::vector<uint8_t> EncodeInfo(uint64_t runtime,
       "neck_pitch_joint",
       "neck_yaw_joint"};
   lowlevel::RobotInfoT info;
-  info.protocol_version = 3;
+  info.protocol_version = kRobotInfoVersion;
   info.body = std::make_unique<lowlevel::BodyInfoT>();
   info.body->layout_fingerprint = kMockLayoutFingerprint;
   info.body->supported_joint_spaces = kVirtualSpace | kMotorSpace;
@@ -273,7 +276,8 @@ Ack Protocol::RequestControl(const Request& r, uint64_t now) {
     return Reply(r, kControlErrorLayoutMismatch,
                  "body layout fingerprint missing or different from startup");
   }
-  if (r.operation == 1 && r.joint_space != kVirtualSpace && r.joint_space != kMotorSpace)
+  if (r.operation == 1 && r.joint_space != kVirtualSpace &&
+      r.joint_space != kMotorSpace)
     return Reply(r, kControlErrorUnsupportedJointSpace, "unsupported joint space");
   if (r.operation != kControlOpCancel && status_.client_id && r.joint_space != status_.joint_space)
     return Reply(r, kControlErrorUnsupportedJointSpace, "joint space differs from prepared session");

@@ -27,7 +27,6 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using Stamp = Clock::time_point;
 constexpr uint32_t kBodyCmdVersion = 6;
-constexpr size_t kMaxBodyJoints = 64;
 constexpr size_t kJointCmdFields = 5;
 int64_t Ns(Stamp from, Stamp to) {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(to - from)
@@ -117,7 +116,7 @@ class BodyAllocator final : public flatbuffers::DefaultAllocator {
 size_t BodyCapacity(const std::string& publisher_node) {
   // Size the cold header context for the largest accepted joint vector.
   BodyCommand command;
-  command.joints.resize(kMaxBodyJoints);
+  command.joints.resize(lt::kMaxBodyJoints);
   command.quat = std::array<float, 4>{1, 0, 0, 0};
   BodyAllocator allocation;
   for (uint64_t stamp : {uint64_t{0}, uint64_t{1}}) {
@@ -186,7 +185,7 @@ py::tuple Encode(py::object command, uint64_t stamp, py::object node,
   if (!py::isinstance<py::tuple>(joints))
     throw py::value_error("BodyCmd requires a joint tuple");
   const auto count = py::len(joints);
-  if (count == 0 || count > kMaxBodyJoints)
+  if (count == 0 || count > lt::kMaxBodyJoints)
     throw py::value_error("BodyCmd joint count outside supported range");
 
   BodyCommand value;
@@ -537,6 +536,35 @@ PYBIND11_MODULE(_body_cmd_native, module) {
   BindBodyState(module);
   BindEndEffectorFeedback(module);
   module.attr("BODY_SCHEMA_SHA256") = BODY_CMD_SCHEMA_SHA256;
+  module.def("read_command_joints", [](py::buffer input, size_t offset) {
+    py::bytes owned =
+        py::reinterpret_steal<py::bytes>(PyObject_Bytes(input.ptr()));
+    if (!owned) throw py::error_already_set();
+    const auto* data =
+        reinterpret_cast<const uint8_t*>(PyBytes_AS_STRING(owned.ptr()));
+    const auto size = static_cast<size_t>(PyBytes_GET_SIZE(owned.ptr()));
+    if (size >= FLATBUFFERS_MAX_BUFFER_SIZE || offset > size ||
+        size - offset < sizeof(flatbuffers::soffset_t) ||
+        offset % alignof(flatbuffers::soffset_t))
+      throw py::value_error("invalid BodyCmd table offset");
+    flatbuffers::Verifier verifier(data, size);
+    const auto* view =
+        reinterpret_cast<const lowlevel::BodyCmd*>(data + offset);
+    if (!verifier.VerifyTable(view))
+      throw py::value_error("invalid BodyCmd FlatBuffer");
+    if (view->protocol_version() != kBodyCmdVersion)
+      throw py::value_error("incompatible BodyCmd protocol_version");
+    const auto* joints = view->joints();
+    if (!joints || joints->size() == 0 || joints->size() > lt::kMaxBodyJoints)
+      throw py::value_error("BodyCmd joint count outside supported range");
+    py::tuple rows(joints->size());
+    for (size_t index = 0; index < joints->size(); ++index) {
+      const auto* joint = joints->Get(index);
+      rows[index] = py::make_tuple(joint->q(), joint->dq(), joint->tau(),
+                                   joint->kp(), joint->kd());
+    }
+    return rows;
+  });
   module.attr("BODY_CMD_PROTOCOL_VERSION") = kBodyCmdVersion;
   module.attr("EE_CMD_SCHEMA_SHA256") = EE_CMD_SCHEMA_SHA256;
   module.attr("EE_CMD_PROTOCOL_VERSION") = 2;

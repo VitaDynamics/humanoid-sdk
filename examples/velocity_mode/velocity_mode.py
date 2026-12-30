@@ -62,7 +62,7 @@ def read_frame(transport, timeout):
     if state.imu_status[hip] != BodySampleStatus.OK:
         raise ValueError('HIP attitude/gyro feedback is invalid')
     values = state.imu_values[hip]
-    return StateFrame(state, state.q, state.dq, values[4:7], values[:4],
+    return StateFrame(state, state.virtual_q, state.virtual_dq, values[4:7], values[:4],
         state.ts_state_pub_us * 1000 if state.ts_state_pub_us else NOT_MEASURED,
         state.received_realtime_ns, realtime_ns(), state.pull_context_receive_stamp_ns)
 

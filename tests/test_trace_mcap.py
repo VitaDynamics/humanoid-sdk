@@ -12,7 +12,7 @@ from mcap.writer import Writer, CompressionType
 from locomotion_aorta import BodyCmdAction, JointCmd, JointSpace
 from locomotion_aorta.trace import Session, Kind, Outcome
 from locomotion_aorta.trace.report import generate_report
-from test_body_codec import make_command, make_state, encode, module
+from wire_body_fixtures import make_command, make_state, encode, module
 
 
 class TraceMcapTests(unittest.TestCase):
@@ -72,14 +72,14 @@ class TraceMcapTests(unittest.TestCase):
         joints = list(original.joints)
         for axis, values in ankle_values.items():
             joints[axis] = JointCmd(*values)
-        for count, space in ((31, JointSpace.VIRTUAL), (30, JointSpace.MOTOR)):
+        for count, space, label in ((31, JointSpace.VIRTUAL, "VIRTUAL"), (30, JointSpace.MOTOR, "MOTOR")):
             with self.subTest(space=space):
                 command = replace(original, joints=tuple(joints[:count]), joint_space=space)
                 payload = encode(command)
                 view = module('BodyCmd').BodyCmd.GetRootAs(payload)
                 self.assertEqual(view.ProtocolVersion(), 6)
                 self.assertEqual(view.Action(), BodyCmdAction.EXTERNAL)
-                name = f'body-cmd-{space.name}'
+                name = f'body-cmd-{label}'
                 rows, integrity = self.analyze(report_name=name, payload=payload)
                 self.assertEqual(rows[0]['decode_status'], 'DECODED')
                 self.assertEqual(rows[0]['association'], 'COMMAND_KEY_OBSERVED_IN_MCAP')
@@ -104,7 +104,7 @@ class TraceMcapTests(unittest.TestCase):
         for name, command, reason in cases:
             with self.subTest(name=name):
                 # Official generated builders encode untrusted input rejected by the SDK sender.
-                payload = encode(command, generated=True)
+                payload = encode(command)
                 view = module('BodyCmd').BodyCmd.GetRootAs(payload)
                 self.assertEqual(view.ProtocolVersion(), command.protocol_version)
                 self.assertEqual(view.Action(), command.action)

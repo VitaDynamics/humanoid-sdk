@@ -27,8 +27,6 @@ from .types import (
     ControlStatus,
     ExternalPhase,
     JointSpace,
-    JOINT_SPACE_BIT_VIRTUAL,
-    JOINT_SPACE_BIT_MOTOR,
 )
 
 __all__ = [
@@ -49,8 +47,6 @@ __all__ = [
     "ExternalController",
     "ExternalPhase",
     "JointSpace",
-    "JOINT_SPACE_BIT_VIRTUAL",
-    "JOINT_SPACE_BIT_MOTOR",
     "InvalidCommandError",
     "BODY_STATE_TOPIC",
     "NotRunningError",

@@ -97,7 +97,7 @@ class TraceReportTests(unittest.TestCase):
                            stream=1, stage=1, ids=ids, outcome=Outcome.OK)
                     p.emit(Kind.BODY_FEEDBACK, timestamp_us=150, clock=clock, stream=1, stage=2,
                            ids=(0,0,0,0,0,0,11,0,42,7,91,0), outcome=Outcome.OK,
-                           integers=array('Q',[31,1,source]), times_us=array('Q',[0,150,110,120,125,0,0,0]))
+                           integers=array('Q',[30,31,source,0,0,0,0]), times_us=array('Q',[0,150,110,120,125,0,0,0]))
                 output = self.root / f'app-report-{source}-{clock}'
                 generate_report(trace, output)
                 row, = csv.DictReader((output/'commands.csv').read_text().splitlines())
@@ -170,7 +170,7 @@ class TraceReportTests(unittest.TestCase):
                     for _ in range(2 if ambiguity == 'reference' else 1):
                         producer.emit(Kind.BODY_FEEDBACK, timestamp_us=150, stage=2, stream=1,
                                       ids=(0, 0, 0, 0, 303, 0, 11, 0, 42, 7, 91, 303),
-                                      integers=array('Q', [31, 1, 1]), outcome=Outcome.OK)
+                                      integers=array('Q', [30,31,1,0,0,0,0]), outcome=Outcome.OK)
                     producer.emit(Kind.BODY_READ, timestamp_us=160, stage=3, stream=1,
                                   ids=(0, 0, 0, 0, 304, 0, 11, 0, 42, 7, 91, 303), outcome=Outcome.OK)
                 with TraceIndex(path) as index:

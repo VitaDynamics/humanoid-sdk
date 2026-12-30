@@ -1,6 +1,8 @@
 import math as _math
 from dataclasses import dataclass
-from enum import Enum, IntEnum
+from enum import Enum
+
+from lowlevel.JointSpace import JointSpace
 
 
 def _positive_timeout(value, message="timeout must be a finite positive number"):
@@ -15,20 +17,9 @@ def _ceil_ms(value):
 
 
 PROTOCOL_VERSION = 5
-CONTROL_REQUEST_VERSION = 5
-CONTROL_ERROR_UNSUPPORTED_VERSION = 1001
+CONTROL_REQUEST_VERSION = PROTOCOL_VERSION
 CONTROL_ERROR_LAYOUT_MISMATCH = 1010
 CONTROL_ERROR_UNSUPPORTED_JOINT_SPACE = 1011
-
-
-class JointSpace(IntEnum):
-    UNKNOWN = 0
-    VIRTUAL = 1
-    MOTOR = 2
-
-
-JOINT_SPACE_BIT_VIRTUAL = 0x1
-JOINT_SPACE_BIT_MOTOR = 0x2
 
 
 class ControlOperation(str, Enum):

@@ -25,6 +25,9 @@ from policy_support import (CycleLog, joint_columns, state_log_fields,
                             publish_log_fields, NOT_MEASURED, joy_log_fields)
 from lowlevel.BodySampleStatus import BodySampleStatus
 from lowlevel.JointError import JointError
+from locomotion_aorta.body_types import _BODY_FIELD_Q, _BODY_FIELD_KP, _BODY_FIELD_KD
+
+_POSITION_CONTROL_FIELDS = _BODY_FIELD_Q | _BODY_FIELD_KP | _BODY_FIELD_KD
 
 
 def f32(value: float) -> float:
@@ -96,22 +99,16 @@ class Policy:
 
     def roster(self, body: Any) -> dict[str, int]:
         names = tuple(body.virtual_joint_names)
-        if len(body.virtual_joints) != 31 or len(names) != 31 or len(set(names)) != 31:
-            raise ValueError('get_robot_info must provide 31 unique public joint names')
         if set(names) != set(self.names) | {'waist_roll_joint'}:
             raise ValueError('get_robot_info roster differs from model plus unpopulated roll')
-        if (len(body.virtual_joints) != 31 or
-                any(cap.index != i for i, cap in enumerate(body.virtual_joints))):
-            raise ValueError('get_robot_info capability count differs from roster')
         indices = {name: i for i, name in enumerate(names)}
         unavailable = [name for name in self.names if body.virtual_joints[indices[name]].is_mock]
         if unavailable:
             raise ValueError('policy joints are unavailable: ' + ', '.join(unavailable))
         for name in self.names:
             cap = body.virtual_joints[indices[name]]
-            if (cap.limits is None or cap.limits.supported_fields & 0x19 != 0x19 or not cap.limits.valid_limits & 1
-                    or not math.isfinite(cap.limits.q_min) or not math.isfinite(cap.limits.q_max)
-                    or cap.limits.q_min > cap.limits.q_max):
+            if (cap.limits is None or cap.limits.supported_fields & _POSITION_CONTROL_FIELDS != _POSITION_CONTROL_FIELDS
+                    or not cap.limits.valid_limits & _BODY_FIELD_Q):
                 raise ValueError(f'policy joint position capability or limit unavailable: {name}')
         return indices
 
@@ -125,7 +122,7 @@ class Policy:
             if len(samples) != 1:
                 raise ValueError('BodyState lacks one unambiguous HIP IMU sample')
             i = samples[0]
-            if not state.hip_attitude_valid or state.imu_status[i] != BodySampleStatus.OK:
+            if state.imu_status[i] != BodySampleStatus.OK:
                 raise ValueError('HIP attitude/gyro feedback is invalid')
             quat = tuple(float(v) for v in state.imu_values[i, :4])
             gyro = tuple(float(v) for v in state.imu_values[i, 4:7])
@@ -134,7 +131,7 @@ class Policy:
             if len(samples) != 1:
                 raise ValueError('BodyState lacks one unambiguous HIP IMU sample')
             sample = samples[0]
-            if not state.hip_attitude_valid or sample.status != BodySampleStatus.OK:
+            if sample.status != BodySampleStatus.OK:
                 raise ValueError('HIP attitude/gyro feedback is invalid')
             quat, gyro = tuple(sample.quaternion), tuple(sample.gyroscope)
         if len(quat) != 4 or len(gyro) != 3 or len(command) != 4:

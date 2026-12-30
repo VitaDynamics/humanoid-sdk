@@ -18,7 +18,9 @@
 `/get_robot_info`（RobotInfo v3）与 `/control/*`（Control v5）。
 BodyInfo 分别声明物理电机与虚拟关节顺序，EXTERNAL 入口通过
 `joint_space=JointSpace.VIRTUAL` 或 `JointSpace.MOTOR` 选择已支持的空间。
-A 样可同时具有 30 个物理电机和 31 个虚拟关节。BodyCmd 客户端时间戳为 Unix 微秒。
+A 样可同时具有 30 个物理电机和 31 个虚拟关节。NumPy 反馈通过
+`motor_q` / `motor_dq` 与 `virtual_q` / `virtual_dq` 分别访问两个空间。
+BodyCmd 客户端时间戳为 Unix 微秒。
 末端执行器迁移到 `/end_effector/*`，既有 payload 版本继续适用。
 
 屏幕例程还需要 Pillow。2.0.0 RC1 完整 bundle 计划附带双架构 Pillow wheel，

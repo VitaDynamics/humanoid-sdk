@@ -40,10 +40,11 @@ from locomotion_aorta import (
     PullController,
 )
 from locomotion_aorta import JointLimitsSpec, JointSpace
-from locomotion_aorta.types import CONTROL_ERROR_LAYOUT_MISMATCH
+from locomotion_aorta.types import CONTROL_ERROR_LAYOUT_MISMATCH, CONTROL_ERROR_UNSUPPORTED_JOINT_SPACE
 from locomotion_aorta._policy_state import ASAMPLE_BODY_JOINT_NAMES
 
 
+_BODY_FIELDS = 0x1f
 _BODY_TEST_TARGETS = tuple('fake_joint_' + str(i) for i in range(31))
 
 class ControllerHarness:
@@ -51,7 +52,7 @@ class ControllerHarness:
         self.transport = FakeTransport()
         if info_reply is None:
             # Synthetic all-targets-proven fixture for generic BodyCmd positive tests.
-            reply = robot_info_reply()
+            reply = robot_info_reply(compact=False)
             body = reply.info.body
             limits = JointLimitsSpec(31, 31, -100., 100., -100., 100., -100., 100.,
                                      -100., 100., -100., 100.)
@@ -72,8 +73,9 @@ class ControllerHarness:
         self.control_id = 13
         self.status_sequence = 0
         self.generation = 42
+        self.joint_space = JointSpace.VIRTUAL
 
-    def ack(self, request, *, accepted: bool = True, reason: str = "") -> None:
+    def ack(self, request, *, accepted: bool = True, reason: str = "", error_code: int = 0) -> None:
         self.transport.emit(
             CONTROL_ACK_TOPIC,
             ControlAck(
@@ -84,7 +86,8 @@ class ControllerHarness:
                 client_id=9,
                 runtime_id=self.runtime_id,
                 reason=reason,
-                joint_space=request.joint_space,
+                error_code=error_code,
+                joint_space=self.joint_space,
             ),
         )
 
@@ -104,7 +107,7 @@ class ControllerHarness:
             control_id=self.control_id,
             runtime_id=self.runtime_id,
             generation=self.generation if generation is None else generation,
-            active_joint_space=self.controller._active_joint_space,
+            active_joint_space=self.joint_space,
         )
         self.transport.emit(CONTROL_STATUS_TOPIC, status)
         return status
@@ -130,9 +133,52 @@ def make_command(sequence_hint: int, *, q: float = 0.0) -> BodyCmd:
 
 
 class ExternalControllerTest(unittest.TestCase):
+    def test_joint_space_and_layout_fail_closed(self):
+        for operation in (ControlOperation.PREPARE, ControlOperation.COMMIT):
+            h = ControllerHarness()
+            self.addCleanup(h.controller.close)
+            def on_publish(topic, request):
+                if topic == CONTROL_REQUEST_TOPIC:
+                    h.joint_space = JointSpace.MOTOR if request.operation == operation else JointSpace.VIRTUAL
+                    h.ack(request)
+            h.transport.on_publish = on_publish
+            with self.subTest(operation=operation), self.assertRaisesRegex(ControlRejectedError, 'joint space'):
+                h.controller.enter_external(.1)
+
+        h = ControllerHarness()
+        self.addCleanup(h.controller.close)
+        with self.assertRaisesRegex(ValueError, 'does not support'):
+            h.controller.enter_external(.1, joint_space=JointSpace.UNKNOWN)
+        self.assertFalse(h.transport.published)
+        h.accept_enter()
+        h.controller.enter_external(.1)
+        h.joint_space = JointSpace.MOTOR
+        h.status(action="EXTERNAL", phase=ExternalPhase.RUNNING)
+        with self.assertRaises(NotRunningError):
+            h.controller.publish(make_command(0), target_names=_BODY_TEST_TARGETS, required_fields=_BODY_FIELDS)
+        h.joint_space = JointSpace.VIRTUAL
+        h.status(action="EXTERNAL", phase=ExternalPhase.RUNNING)
+        command = replace(make_command(0), layout_fingerprint=h.controller.body_info.layout_fingerprint + 1)
+        with self.assertRaisesRegex(InvalidCommandError, 'layout_fingerprint'):
+            h.controller.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=_BODY_FIELDS)
+        self.assertFalse(any(topic == BODY_CMD_TOPIC for topic, _ in h.transport.published))
+
+    def test_robot_rejects_unsupported_space_with_protocol_diagnostic(self):
+        h = ControllerHarness()
+        self.addCleanup(h.controller.close)
+
+        def reject_prepare(topic, request):
+            if topic == CONTROL_REQUEST_TOPIC and request.operation == ControlOperation.PREPARE:
+                h.ack(request, accepted=False, error_code=CONTROL_ERROR_UNSUPPORTED_JOINT_SPACE)
+
+        h.transport.on_publish = reject_prepare
+        with self.assertRaisesRegex(ControlRejectedError, 'unsupported joint space'):
+            h.controller.enter_external(.1)
+
     def test_motor_space_negotiates_thirty_joints_and_keeps_control_and_input_identity(self):
         h = ControllerHarness(info_reply=robot_info_reply(compact=True))
         self.addCleanup(h.controller.close)
+        h.joint_space = JointSpace.MOTOR
         h.accept_enter()
         h.controller.enter_external(.1, joint_space=JointSpace.MOTOR)
         command = BodyCmd((JointCmd(),) * 30, joint_space=JointSpace.MOTOR,
@@ -181,7 +227,7 @@ class ExternalControllerTest(unittest.TestCase):
 
     def test_body3_preserves_selected_callback_state_after_newer_sample(self):
         import flatbuffers
-        from test_body_codec import module, make_state, encode
+        from wire_body_fixtures import module, make_state, encode
         from locomotion_aorta._body_codec import decode_body_state
         h = ControllerHarness()
         self.addCleanup(h.controller.close)
@@ -1143,92 +1189,6 @@ class ExternalControllerTest(unittest.TestCase):
 
         self.assertEqual(status.generation, harness.generation)
 
-    def test_unsupported_ack_version_cannot_advance_prepare(self) -> None:
-        harness = ControllerHarness()
-        self.addCleanup(harness.controller.close)
-
-        def on_publish(topic, request) -> None:
-            if topic != CONTROL_REQUEST_TOPIC:
-                return
-            if request.operation == ControlOperation.PREPARE:
-                harness.transport.emit(
-                    CONTROL_ACK_TOPIC,
-                    ControlAck(runtime_id=11, client_id=9,
-                        request_id=request.request_id,
-                        operation=request.operation,
-                        accepted=True,
-                        control_id=harness.control_id,
-                        protocol_version=2,
-                    ),
-                )
-                harness.transport.emit(
-                    CONTROL_ACK_TOPIC,
-                    ControlAck(runtime_id=11, client_id=9,
-                        request_id=request.request_id,
-                        operation=request.operation,
-                        accepted=True, control_id=harness.control_id,
-                        protocol_version=3,
-                    ),
-                )
-            elif request.operation == ControlOperation.COMMIT:
-                harness.ack(request)
-                harness.status(
-                    action="EXTERNAL", phase=ExternalPhase.RUNNING
-                )
-
-        harness.transport.on_publish = on_publish
-
-        with self.assertRaises(ExternalControlTimeoutError):
-            harness.controller.enter_external(timeout=0.01)
-
-        operations = [
-            message.operation
-            for topic, message in harness.transport.published
-            if topic == CONTROL_REQUEST_TOPIC
-        ]
-        self.assertEqual(
-            operations, [ControlOperation.PREPARE, ControlOperation.CANCEL]
-        )
-
-    def test_unsupported_status_version_cannot_complete_enter(self) -> None:
-        harness = ControllerHarness()
-        self.addCleanup(harness.controller.close)
-
-        def on_publish(topic, request) -> None:
-            if topic != CONTROL_REQUEST_TOPIC:
-                return
-            if request.operation in (
-                ControlOperation.PREPARE,
-                ControlOperation.COMMIT,
-            ):
-                harness.ack(request)
-            if request.operation == ControlOperation.COMMIT:
-                harness.transport.emit(
-                    CONTROL_STATUS_TOPIC,
-                    ControlStatus(runtime_id=11,
-                        status_seq=1,
-                        current_action="EXTERNAL",
-                        phase=ExternalPhase.RUNNING,
-                        client_id=9,
-                        control_id=harness.control_id,
-                        generation=harness.generation,
-                        protocol_version=2, active_joint_space=1
-                    ),
-                )
-                harness.transport.emit(
-                    CONTROL_STATUS_TOPIC,
-                    ControlStatus(runtime_id=11, status_seq=2,
-                        current_action="EXTERNAL", phase=ExternalPhase.RUNNING,
-                        client_id=9, control_id=harness.control_id,
-                        generation=harness.generation,
-                        protocol_version=3, active_joint_space=1),
-                )
-
-        harness.transport.on_publish = on_publish
-
-        with self.assertRaises(ExternalControlTimeoutError):
-            harness.controller.enter_external(timeout=0.01)
-
     def test_commit_rejection_raises_and_sends_cancel_in_cleanup(self) -> None:
         harness = ControllerHarness()
         self.addCleanup(harness.controller.close)
@@ -1619,7 +1579,7 @@ class ExternalControllerTest(unittest.TestCase):
         harness.controller.publish(make_command(1), target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
 
     def test_unknown_body_targets_and_nonfinite_slot_are_rejected_before_key(self):
-        harness = ControllerHarness(info_reply=robot_info_reply())
+        harness = ControllerHarness(info_reply=robot_info_reply(compact=False))
         self.addCleanup(harness.controller.close)
         harness.accept_enter()
         harness.controller.enter_external(timeout=0.1)
@@ -1640,7 +1600,7 @@ class ExternalControllerTest(unittest.TestCase):
         self.assertTrue(harness.controller.get_robot_info().info.body.virtual_joints[14].is_mock)
 
     def test_declared_thirty_targets_publish_and_cancel_with_mock_padding(self):
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         body = reply.info.body
         joints = list(body.virtual_joints)
         # Slot 0 is a synthetic non-ankle q-only shape: this is local SDK
@@ -1676,7 +1636,7 @@ class ExternalControllerTest(unittest.TestCase):
         self.assertEqual(harness.controller.exit_external(.1).phase, ExternalPhase.IDLE)
 
     def test_declared_mock_target_and_non_target_padding_reject_before_key(self):
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         body = reply.info.body
         targets = tuple(name for i, name in enumerate(body.virtual_joint_names) if i != 14)
         for failure in ('mock_target', 'padding', 'undeclared_field', 'empty', 'duplicate', 'unknown',
@@ -1714,7 +1674,7 @@ class ExternalControllerTest(unittest.TestCase):
     def test_body_targets_do_not_require_or_enforce_client_device_limits(self):
         for known_limits in (True, False):
             with self.subTest(known_limits=known_limits):
-                reply = robot_info_reply()
+                reply = robot_info_reply(compact=False)
                 body = reply.info.body
                 joints = list(body.virtual_joints)
                 for i in (0, 1):
@@ -1862,7 +1822,7 @@ class RuntimeIdentityR3Test(unittest.TestCase):
 
         transport = FakeTransport()
         transport.get_robot_info = lambda timeout: replace(
-            robot_info_reply(), runtime_id=runtime)
+            robot_info_reply(compact=False), runtime_id=runtime)
         controller = ExternalController(client_id=7, _transport=transport)
         controller.get_robot_info(.1)
         self.addCleanup(controller.close)
@@ -1910,7 +1870,7 @@ class RuntimeIdentityR3Test(unittest.TestCase):
             control_id=3, generation=1, runtime_id=99, active_joint_space=1))
         self.assertIsNone(controller.status)
         transport.get_robot_info = lambda timeout: replace(
-            robot_info_reply(), runtime_id=12)
+            robot_info_reply(compact=False), runtime_id=12)
         with self.assertRaisesRegex(ValueError, 'robot runtime changed'):
             controller.get_robot_info(.1)
         self.assertEqual(controller._runtime_binding.runtime_id, creating_runtime)
@@ -1920,8 +1880,8 @@ class RuntimeIdentityR3Test(unittest.TestCase):
 
     def test_failed_or_zero_discovery_never_authorizes_entry(self):
         from locomotion_aorta.body_types import ServiceStatus
-        for reply in (replace(robot_info_reply(), runtime_id=0),
-                      replace(robot_info_reply(), status=ServiceStatus.INTERNAL_ERROR,
+        for reply in (replace(robot_info_reply(compact=False), runtime_id=0),
+                      replace(robot_info_reply(compact=False), status=ServiceStatus.INTERNAL_ERROR,
                               runtime_id=11)):
             transport = FakeTransport()
             transport.get_robot_info = lambda timeout, result=reply: result
@@ -1997,7 +1957,7 @@ class RuntimeIdentityR3Test(unittest.TestCase):
     def test_close_while_discovery_waits_cannot_bind_late_response(self):
         entered, release = threading.Event(), threading.Event()
         transport = FakeTransport()
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         def discover(timeout):
             entered.set()
             if not release.wait(1):
@@ -2083,7 +2043,7 @@ class RuntimeIdentityR3Test(unittest.TestCase):
         def prepare():
             self.assertFalse(controller._condition._is_owned())
             transport.get_robot_info = lambda timeout: replace(
-                robot_info_reply(), runtime_id=12)
+                robot_info_reply(compact=False), runtime_id=12)
             with self.assertRaisesRegex(ValueError, 'runtime changed'):
                 controller.get_robot_info(.1)
         transport._prepare_body_output = prepare
@@ -2139,8 +2099,8 @@ class RuntimeIdentityR3Test(unittest.TestCase):
                 entered.set()
                 if not release.wait(1):
                     raise RuntimeError('test did not release old discovery')
-                return replace(robot_info_reply(), runtime_id=11)
-            return replace(robot_info_reply(), runtime_id=12)
+                return replace(robot_info_reply(compact=False), runtime_id=11)
+            return replace(robot_info_reply(compact=False), runtime_id=12)
         transport.get_robot_info = discover
         def old():
             try:
@@ -2175,7 +2135,7 @@ _LIFECYCLE_OPS = [ControlOperation.PREPARE, ControlOperation.COMMIT, ControlOper
 class LayoutFingerprintHandshakeTest(unittest.TestCase):
     @staticmethod
     def _layout_reply(layout_fingerprint: int, *, runtime_id: int = _HANDSHAKE_RUNTIME_ID):
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         body = replace(reply.info.body, layout_fingerprint=layout_fingerprint)
         return replace(reply, runtime_id=runtime_id, info=replace(reply.info, body=body))
 

@@ -15,10 +15,10 @@ from unittest import mock
 
 import flatbuffers
 from locomotion_aorta import BodyStateSnapshot
-from locomotion_aorta._body_codec import _decode_body_state_python
+from wire_body_fixtures import reference_body_state
 from locomotion_aorta._native_body_codec import decode_body_state_native, _state_decoder
 decode_body_state = decode_body_state_native
-from test_body_codec import make_state, module
+from wire_body_fixtures import make_state, module
 
 try:
     from locomotion_aorta import _body_cmd_native as native
@@ -83,7 +83,7 @@ class _NativeStateAssertions:
 class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
     def compare(self, data, *, offset=0):
         view = module('BodyState').BodyState.GetRootAs(data, offset)
-        expected = _decode_body_state_python(view)
+        expected = reference_body_state(view)
         actual = decode_body_state_native(view)
         self.same(expected, actual)
         return actual
@@ -101,20 +101,17 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
             with self.subTest(**kwargs): self.compare(state_buffer(3, **kwargs))
         missing = state_buffer(3, missing_joints=True)
         with self.assertRaisesRegex(ValueError, 'requires motor and virtual joint vectors'):
-            _decode_body_state_python(module('BodyState').BodyState.GetRootAs(missing))
-        with self.assertRaisesRegex(ValueError, 'requires motor and virtual joint vectors'):
             decode_body_state_native(missing)
         b = flatbuffers.Builder(1);m = module('BodyState')
         m.BodyStateStart(b);m.BodyStateAddProtocolVersion(b, 4);m.BodyStateAddRuntimeId(b, 11);b.Finish(m.BodyStateEnd(b))
         with self.assertRaisesRegex(ValueError, 'requires motor and virtual joint vectors'):
-            self.compare(bytes(b.Output()))
+            decode_body_state_native(bytes(b.Output()))
 
     def test_wrong_protocol_and_present_wrong_joint_lengths_reject(self):
         for kwargs in ({'protocol':0}, {'protocol':1}, {'protocol':2}, {'protocol':3}, {'protocol':0xffffffff},
                        {'count':0}, {'count':65}, {'virtual_count':0}, {'virtual_count':65}):
             view = module('BodyState').BodyState.GetRootAs(state_buffer(1, **kwargs))
             with self.subTest(**kwargs):
-                with self.assertRaises(ValueError): _decode_body_state_python(view)
                 with self.assertRaises(ValueError): decode_body_state(view)
 
     def test_dynamic_motor_and_virtual_rosters(self):
@@ -123,15 +120,13 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
                 state = self.compare(state_buffer(3, count=motors, virtual_count=virtual))
                 self.assertEqual((len(state.motor_joints), len(state.virtual_joints)), (motors, virtual))
 
-    def test_present_zero_runtime_is_rejected_by_python_and_native(self):
+    def test_present_zero_runtime_is_rejected(self):
         m = module('BodyState')
         obj = m.BodyStateT.InitFromObj(make_state()[1])
         obj.runtimeId = 0
         builder = flatbuffers.Builder(1)
         builder.Finish(obj.Pack(builder))
         payload = bytes(builder.Output())
-        with self.assertRaisesRegex(ValueError, 'nonzero runtime_id'):
-            _decode_body_state_python(m.BodyState.GetRootAs(payload))
         with self.assertRaisesRegex(ValueError, 'nonzero runtime_id'):
             native.decode_state(payload, 0)
 
@@ -173,7 +168,7 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
         from body_fixtures import robot_info_reply
         t = PullTest().transport(
             node=S(create_subscriber_typed=lambda *a, **kw: S(close=lambda: None)),
-            get_robot_info=lambda _: dataclasses.replace(robot_info_reply(), runtime_id=2**64-1))
+            get_robot_info=lambda _: dataclasses.replace(robot_info_reply(compact=False), runtime_id=2**64-1))
         controller = PullController(client_id=7, _transport=t)
         self.addCleanup(controller.close)
         controller.get_robot_info(.1)
@@ -187,7 +182,7 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
                 with mock.patch('locomotion_aorta.pull.decode_body_state_arrays',
                                 side_effect=AssertionError('array materialization used')):
                     actual = controller.wait_body_state(.1)
-                expected = _decode_body_state_python(module('BodyState').BodyState.GetRootAs(data))
+                expected = reference_body_state(module('BodyState').BodyState.GetRootAs(data))
                 self.same(expected, actual)
                 self.assertIs(controller.wait_body_state(0), actual)
                 self.assertEqual(decode.call_count, seed + 1)
@@ -238,7 +233,7 @@ class NativeBodyStateTest(_NativeStateAssertions, unittest.TestCase):
     def test_native_entry_returns_only_the_state_dto(self):
         data = state_buffer(3);view = module('BodyState').BodyState.GetRootAs(data)
         state = native.decode_state(data, view._tab.Pos)
-        self.same(_decode_body_state_python(view), state)
+        self.same(reference_body_state(view), state)
 
 
 @unittest.skipIf(native is None, 'installed native state codec required; pkg requires zero skips')
@@ -265,7 +260,7 @@ class NativeBodyPullTest(_NativeStateAssertions, unittest.TestCase):
                 'max_slices': 3, 'poll_interval_s': .001})
         self.addCleanup(source.close)
         self.assertEqual(source.transport.node.group(), group)
-        reply = replace(robot_info_reply(), runtime_id=11)
+        reply = replace(robot_info_reply(compact=False), runtime_id=11)
         with mock.patch.object(source.transport, 'get_robot_info', return_value=reply):
             self.assertIs(source.get_robot_info(.1), reply)
         pub = source.transport.node.create_publisher(BODY_STATE_TOPIC)
@@ -339,7 +334,7 @@ class NativeBodyPullTest(_NativeStateAssertions, unittest.TestCase):
             arrays.received_realtime_ns, arrays.pull_context_receive_stamp_ns))
         raw = None
         source.close()
-        self.assertEqual(float(arrays.q[0]), dto.virtual_joints[0].q)
+        self.assertEqual(float(arrays.virtual_q[0]), dto.virtual_joints[0].q)
         self.same(arrays.body_state(), dto)
 
     def test_busy_preserves_original_queue_and_foreign_candidate_preserves_cache(self):
@@ -383,7 +378,7 @@ class NativeBodyPullTest(_NativeStateAssertions, unittest.TestCase):
         raw = None
         source.close()
         self.assertTrue(source.transport._closed)
-        self.assertEqual(len(arrays.q), 31)  # Independent owning output survived.
+        self.assertEqual(len(arrays.virtual_q), 31)  # Independent owning output survived.
 
     def test_real_over_budget_does_not_replace_old_or_expose_stale_out(self):
         from aorta.errors import InvalidArgumentError

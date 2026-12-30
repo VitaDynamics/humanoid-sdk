@@ -14,6 +14,12 @@ from .index import TraceIndex, file_identity, uint_text
 from .session import Kind, Outcome
 from .summary import summarize_index
 
+from ..body_types import MAX_BODY_JOINTS
+
+_BODY_FEEDBACK_INTEGER_COUNT = 7
+_APPLIED_POLICY_INDEX = 2
+_EXTERNAL_POLICY_ID = 1
+
 PAGE_SIZE = 128
 CHART_BUCKETS = 128
 KEY_FIELDS = ('runtime_id', 'control_id', 'session_id', 'command_sequence')
@@ -179,13 +185,7 @@ def _application_status(index):
             if any(evidence[k] != row[k] for k in ('runtime_id', 'state_id', 'session_id', 'command_sequence')):
                 continue
         flags = evidence['integers']
-        # v4 supplies an explicit policy ID. In earlier trace records the
-        # owner flag and valid-key bit had a different layout.
-        if len(flags) == 7:
-            external = flags[2] == 1
-        else:
-            external = len(flags) == 3 and flags[:2] == [31, 1] and flags[2] in (1, 2)
-        if not external:
+        if len(flags) != _BODY_FEEDBACK_INTEGER_COUNT or flags[_APPLIED_POLICY_INDEX] != _EXTERNAL_POLICY_ID:
             continue
         key = tuple(uint_text(row[k]) for k in ('runtime_id', 'session_id', 'command_sequence'))
         if not all(int(v) for v in key):
@@ -278,7 +278,7 @@ def _feedback(index, destination):
         if not row['values'] or not row['integers']:
             continue  # Linked cache views are not new payload samples.
         axes = row['integers'][0]
-        if not 0 < axes <= 64 or len(row['values']) < axes or len(row['validity']) < axes:
+        if not 0 < axes <= MAX_BODY_JOINTS or len(row['values']) < axes or len(row['validity']) < axes:
             continue
         for axis in range(axes):
             value = row['values'][axis]
@@ -439,7 +439,7 @@ def _mcap_export(index, destination, sources):
                             reason = 'key matched; payload/layout equivalence and robot admission are not inferred'
                         else:
                             association = 'AMBIGUOUS' if candidates else 'UNMATCHED'
-                elif (root == 'lowlevel.BodyState' and data.get('applied_policy_id') == 1
+                elif (root == 'lowlevel.BodyState' and data.get('applied_policy_id') == _EXTERNAL_POLICY_ID
                       and data.get('applied_session_id')):
                     key = tuple(uint_text(data[k]) for k in ('runtime_id', 'applied_session_id', 'applied_sequence'))
                     candidates = list(db.execute('SELECT id FROM commands WHERE runtime=? AND session=? '

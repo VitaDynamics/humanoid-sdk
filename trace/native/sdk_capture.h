@@ -664,7 +664,7 @@ private:
     if (!targets.is_none())
       for (auto name : targets) {
         const auto index = indices[name].cast<uint64_t>();
-        if (index >= 64)
+        if (index >= locomotion_trace::kMaxBodyJoints)
           throw py::value_error("invalid target index");
         slots |= uint64_t(1) << index;
       }
@@ -744,9 +744,6 @@ private:
   static size_t JointCount(py::handle subject, const char* column, const char* joints) {
     return py::len(subject.attr(py::hasattr(subject, column) ? column : joints));
   }
-  static uint64_t AbsoluteMotorTime(uint64_t base, int32_t delta) {
-    return base && delta != INT32_MIN ? base + delta : 0;
-  }
   static py::buffer_info DeltaColumn(py::handle value, size_t count) {
     auto info = py::reinterpret_borrow<py::buffer>(value).request();
     if (info.ndim != 1 || info.size != static_cast<py::ssize_t>(count) ||
@@ -769,9 +766,9 @@ private:
       const auto ingested = DeltaColumn(subject.attr("motor_dt_ingested_us"), count);
       const auto assembled = DeltaColumn(subject.attr("motor_dt_assembled_us"), count);
       for (size_t i = 0; i < count; ++i) {
-        Time(r, AbsoluteMotorTime(hw, DeltaAt(acquired, i)));
-        Time(r, AbsoluteMotorTime(real, DeltaAt(ingested, i)));
-        Time(r, AbsoluteMotorTime(real, DeltaAt(assembled, i)));
+        Time(r, locomotion_trace::BodyTimestamp(hw, DeltaAt(acquired, i)));
+        Time(r, locomotion_trace::BodyTimestamp(real, DeltaAt(ingested, i)));
+        Time(r, locomotion_trace::BodyTimestamp(real, DeltaAt(assembled, i)));
       }
       return;
     }

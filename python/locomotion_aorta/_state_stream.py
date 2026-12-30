@@ -11,12 +11,6 @@ class _StateStream:
     def __init__(self, *, node_name, group, callback):
         aorta = importlib.import_module("aorta")
         body_state = importlib.import_module("lowlevel.BodyState").BodyState
-        if (not callable(getattr(body_state, 'GetRootAs', None))
-                or not callable(getattr(body_state, 'RuntimeId', None))
-                or not callable(getattr(body_state, 'MotorJoints', None))
-                or not callable(getattr(body_state, 'VirtualJoints', None))
-                or hasattr(body_state, 'RosterVersion')):
-            raise AortaBindingsUnavailableError('incompatible BodyState direct-runtime bindings')
         decoder = body_state.GetRootAs
         self.node = aorta.Node(node_name, group)
         self._aorta = aorta

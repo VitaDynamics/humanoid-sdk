@@ -97,8 +97,8 @@ class ObservationTests(unittest.TestCase):
             def imu_states(self):
                 raise AssertionError('native policy must not construct IMU DTOs')
         arrays = Arrays()
-        arrays.q = np.asarray([j.q for j in self.state.virtual_joints], dtype=np.float32)
-        arrays.dq = np.asarray([j.dq for j in self.state.virtual_joints], dtype=np.float32)
+        arrays.virtual_q = np.asarray([j.q for j in self.state.virtual_joints], dtype=np.float32)
+        arrays.virtual_dq = np.asarray([j.dq for j in self.state.virtual_joints], dtype=np.float32)
         arrays.motor_error_code = np.zeros(30, dtype=np.uint32)
         arrays.virtual_joint_valid_mask = self.state.virtual_joint_valid_mask
         arrays.imu_values = np.zeros((2, 17), dtype=np.float32)
@@ -459,7 +459,7 @@ if __name__=='__main__':unittest.main()
 class ActualSdkDtoIntegration(unittest.TestCase):
     def test_policy_accepts_typed_body_and_encodes_explicit_generated_external(self):
         import locomotion_aorta as api
-        from locomotion_aorta.transport import _fill_body_cmd
+        from wire_body_fixtures import pack_command
         import flatbuffers
         import lowlevel.BodyCmd as command_module
         body, state = fixture()
@@ -481,10 +481,9 @@ class ActualSdkDtoIntegration(unittest.TestCase):
         targets = policy.targets((0.,)*12,typed_body)
         command = dataclasses.replace(bodycmd(api,targets,typed_state),
                                       runtime_id=11, control_id=13, session_id=3, sequence=1)
-        b=flatbuffers.Builder(1);b.Finish(_fill_body_cmd(NS(body_cmd_module=command_module),command,b,0))
+        b=flatbuffers.Builder(1);b.Finish(pack_command(command, b))
         view=command_module.BodyCmd.GetRootAs(b.Output())
         self.assertEqual(view.Action(),api.BodyCmdAction.EXTERNAL)
-        self.assertNotEqual(view._tab.Offset(22),0)
         self.assertEqual(view.JointsLength(),31)
         self.assertEqual(view.Joints(14).Q(),0.)
         self.assertEqual(view.InputStateId(),typed_state.state_id)

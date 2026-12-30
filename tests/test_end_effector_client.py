@@ -330,7 +330,7 @@ class EndEffectorClientTest(unittest.TestCase):
 
     def confirm_restart(self, harness, runtime_id=101):
         harness.transport.get_robot_info = lambda timeout: dataclasses.replace(
-            robot_info_reply(), runtime_id=runtime_id)
+            robot_info_reply(compact=False), runtime_id=runtime_id)
         with self.assertRaisesRegex(ValueError, 'new connection'):
             harness.controller.get_robot_info(.1)
 
@@ -432,7 +432,7 @@ class EndEffectorClientTest(unittest.TestCase):
         harness.controller.close()
         harness.transport = PendingTransport()
         harness.transport.get_robot_info = lambda timeout: dataclasses.replace(
-            robot_info_reply(), runtime_id=100)
+            robot_info_reply(compact=False), runtime_id=100)
         harness.controller = PullController(client_id=7, _transport=harness.transport)
         self.addCleanup(harness.controller.close)
         harness.controller.get_robot_info(.1)
@@ -1615,7 +1615,7 @@ class EndEffectorClientTest(unittest.TestCase):
         self.assertEqual(harness.controller.publish(make_command(0), target_names=_BODY_TEST_TARGETS, required_fields=0x1f).sequence, 3)
 
     def test_body_and_selected_ee_sample_keep_order_after_latest_changes(self):
-        from test_body_codec import make_state
+        from wire_body_fixtures import make_state
         from locomotion_aorta._body_codec import decode_body_state
         harness, node = self.harness()
         sources = ((SampleStream.BODY_STATE, 0), (SampleStream.EE_STATE, 1))
@@ -1667,7 +1667,7 @@ class EndEffectorClientTest(unittest.TestCase):
                 node = Node()
                 t = PullTest().transport(
                     node=node, get_robot_info=lambda timeout: dataclasses.replace(
-                        robot_info_reply(), runtime_id=100))
+                        robot_info_reply(compact=False), runtime_id=100))
                 c = PullController(client_id=7, _transport=t)
                 self.addCleanup(c.close)
                 c.get_robot_info(.1)

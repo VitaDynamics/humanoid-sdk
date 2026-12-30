@@ -9,7 +9,7 @@ from locomotion_aorta import (
 )
 
 
-def sample_motor(*, q=0.0, dq=0.0, body_index=0, populated=True):
+def sample_motor(*, q=0.0, dq=0.0):
     return MotorJointState(q=q, dq=dq)
 
 
@@ -29,7 +29,7 @@ def sample_state(state_id, motor_joints=None, *, joints=None, attitude_valid=Fal
     return BodyState(state_id, tuple(motors), virtual, **fields)
 
 
-def robot_info_reply(*, compact=False):
+def robot_info_reply(*, compact=True):
     limits = JointLimitsSpec(31, 31, -3., 3., -10., 10., -20., 20., 0., 200., 0., 10.)
     absent_limits = replace(limits, supported_fields=0, valid_limits=0)
     virtual = tuple(VirtualJointInfo(i, f'fake_joint_{i}', i == 14, absent_limits if i == 14 else limits)
@@ -61,8 +61,6 @@ def body_array_frame(state):
     return SimpleNamespace(**{field.name: getattr(state, field.name) for field in fields(state)},
                            motor_q=tuple(j.q for j in state.motor_joints),
                            motor_dq=tuple(j.dq for j in state.motor_joints),
-                           q=tuple(j.q for j in state.virtual_joints),
-                           dq=tuple(j.dq for j in state.virtual_joints),
                            virtual_q=tuple(j.q for j in state.virtual_joints),
                            virtual_dq=tuple(j.dq for j in state.virtual_joints),
                            hip_attitude_valid=state.hip_attitude_valid,

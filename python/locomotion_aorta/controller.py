@@ -1,3 +1,4 @@
+import logging
 import operator
 import os
 import threading
@@ -28,14 +29,13 @@ from .types import (
     ControlStatus,
     ExternalPhase,
     JointSpace,
-    PROTOCOL_VERSION,
     _positive_timeout,
 )
 
 from ._body_codec import _same_body_description
 
 from .body_types import (
-    BODY_CMD_PROTOCOL_VERSION, BODY_STATE_PROTOCOL_VERSION, ROBOT_INFO_PROTOCOL_VERSION,
+    BODY_CMD_PROTOCOL_VERSION, BODY_STATE_PROTOCOL_VERSION,
     MAX_BODY_JOINTS, BodyState, BodyCmd, JointCmd, BodyCmdAction, BodyInfo,
     GetRobotInfoResponse, ServiceStatus,
     _BODY_FIELD_ALL, _BODY_FIELD_KP, _BODY_FIELD_Q,
@@ -104,7 +104,6 @@ class _RuntimeBinding:
     def accept_discovery(self, reply, observed_runtime) -> bool:
         if (reply.status not in (ServiceStatus.SUCCESS, ServiceStatus.PARTIAL_SUCCESS)
                 or reply.info is None or reply.info.body is None
-                or reply.info.protocol_version != ROBOT_INFO_PROTOCOL_VERSION
                 or not _valid_generation(reply.runtime_id)):
             return False
         runtime = reply.runtime_id
@@ -784,11 +783,13 @@ class ExternalController:
         with self._condition:
             if (not self._closed and not self._runtime_binding.poisoned
                     and _valid_generation(lowstate.runtime_id)
-                    and lowstate.runtime_id == self._runtime_binding.runtime_id
-                    and _body_state_matches_roster(lowstate, self._body_info)):
-                self._latest_body_state = lowstate
-                accepted = True
-                self._condition.notify_all()
+                    and lowstate.runtime_id == self._runtime_binding.runtime_id):
+                if _body_state_matches_roster(lowstate, self._body_info):
+                    self._latest_body_state = lowstate
+                    accepted = True
+                    self._condition.notify_all()
+                else:
+                    logging.getLogger(__name__).debug('BodyState joint counts differ from BodyInfo')
         if self._trace is not None:
             if accepted:
                 self._trace.received("body", lowstate)
@@ -798,7 +799,6 @@ class ExternalController:
     def _on_ack(self, ack: Any) -> None:
         if (
             not isinstance(ack, ControlAck)
-            or ack.protocol_version != PROTOCOL_VERSION
             or not _valid_uint64(ack.client_id)
             or not _valid_uint64(ack.control_id)
         ):
@@ -829,7 +829,6 @@ class ExternalController:
     def _on_status(self, status: Any) -> None:
         if (
             not isinstance(status, ControlStatus)
-            or status.protocol_version != PROTOCOL_VERSION
             or not _valid_uint64(status.client_id)
             or not _valid_uint64(status.control_id)
         ):
@@ -1034,14 +1033,12 @@ def _body_state_matches_roster(state, body: BodyInfo | None) -> bool:
 
 def _validate_body_targets(command: BodyCmd, body_info: BodyInfo | None, joint_space: int,
                            target_names, required_fields) -> None:
-    if body_info is None or not body_info.supports_joint_space(joint_space):
+    if body_info is None:
         raise InvalidCommandError('validated BodyInfo is required before publish')
     roster_info = body_info.motor_joints if joint_space == JointSpace.MOTOR else body_info.virtual_joints
     if len(command.joints) != len(roster_info):
         raise InvalidCommandError('BodyCmd joint count differs from BodyInfo')
     names = tuple(joint.name for joint in roster_info)
-    if len(set(names)) != len(names) or any(cap.index != i for i, cap in enumerate(roster_info)):
-        raise InvalidCommandError('BodyInfo joint roster is invalid')
     if (not isinstance(target_names, tuple) or not target_names
             or any(not isinstance(name, str) or not name for name in target_names)
             or len(set(target_names)) != len(target_names)):

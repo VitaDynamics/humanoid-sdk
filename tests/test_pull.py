@@ -65,7 +65,7 @@ class PullTest(unittest.TestCase):
             with self.subTest(name=name):
                 t = self.transport(
                     node=S(create_subscriber_typed=lambda *a, **kw: S(close=lambda: None)),
-                    get_robot_info=lambda timeout: robot_info_reply())
+                    get_robot_info=lambda timeout: robot_info_reply(compact=False))
                 t._publish_trace = threading.local()
                 t._capture_publish_timing = False
                 entered, release = threading.Event(), threading.Event()
@@ -592,8 +592,8 @@ class RuntimeIdentityPullR3Test(unittest.TestCase):
                 entered.set()
                 if not release.wait(2):
                     raise AssertionError('late-discovery barrier not released')
-                return replace(robot_info_reply(), runtime_id=12)
-            return robot_info_reply()
+                return replace(robot_info_reply(compact=False), runtime_id=12)
+            return robot_info_reply(compact=False)
         transport.get_robot_info = reply
         with running_call(lambda: source.get_robot_info(0.1), release=release, join_timeout=2) as errors:
             self.assertTrue(entered.wait(1))
@@ -609,7 +609,7 @@ class RuntimeIdentityPullR3Test(unittest.TestCase):
         class Reader(FakeTransport):
             def __init__(self):
                 super().__init__()
-                self.reply = replace(robot_info_reply(), runtime_id=11)
+                self.reply = replace(robot_info_reply(compact=False), runtime_id=11)
                 self.state = S(runtime_id=11)
             def get_robot_info(self, timeout):
                 return self.reply
@@ -641,7 +641,7 @@ class PullCandidateCommitR3Test(unittest.TestCase):
         from body_fixtures import robot_info_reply
         transport = PullTest().transport()
         transport._candidate_gate = None
-        transport.get_robot_info = lambda timeout: robot_info_reply()
+        transport.get_robot_info = lambda timeout: robot_info_reply(compact=False)
         transport.close = lambda: setattr(transport, '_closed', True)
         source = PullStateSource(_transport=transport)
         self.addCleanup(source.close)
@@ -650,7 +650,7 @@ class PullCandidateCommitR3Test(unittest.TestCase):
 
     def test_real_ring_rejects_foreign_runtime_before_both_state_caches(self):
         import flatbuffers
-        from test_body_codec import make_state, module
+        from wire_body_fixtures import make_state, module
         source, transport = self.make_source()
         ring = transport._pulls[BODY_STATE_TOPIC]
         def sample(runtime, error, stamp):
@@ -744,12 +744,12 @@ class PullCandidateCommitR3Test(unittest.TestCase):
 
     def test_controller_uses_same_gate_for_native_and_array_ring_reads(self):
         from body_fixtures import robot_info_reply
-        from test_body_codec import make_state
+        from wire_body_fixtures import make_state
         transport = PullTest().transport()
         transport._candidate_gate = None
         transport.node = S(create_subscriber_typed=lambda *a, **kw: S(close=lambda: None))
         transport.subscriptions = []
-        transport.get_robot_info = lambda timeout: robot_info_reply()
+        transport.get_robot_info = lambda timeout: robot_info_reply(compact=False)
         transport.close = lambda: setattr(transport, '_closed', True)
         controller = PullController(client_id=7, _transport=transport)
         self.addCleanup(controller.close)

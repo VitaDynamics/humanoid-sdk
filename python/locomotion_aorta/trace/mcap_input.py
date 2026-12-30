@@ -98,8 +98,6 @@ def _decoder(schema):
             return asdict(_body_codec.decode_body_state(view))
         if stem == 'body_cmd':
             joints = _body_codec.unpack_body_cmd(view)
-            if not joints:
-                raise ValueError('BodyCmd requires a nonempty joint vector')
             return dict(protocol_version=wire_version, action=view.Action(),
                         runtime_id=view.RuntimeId(), control_id=view.ControlId(),
                         session_id=view.SessionId(), command_sequence=view.Sequence(),

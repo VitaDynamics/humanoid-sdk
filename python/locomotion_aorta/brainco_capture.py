@@ -122,8 +122,6 @@ def decode(kind, payload, bindings):
         return _json_feedback(asdict(state))
     if kind == "body_cmd":
         motors = unpack_body_cmd(view)
-        if not motors:
-            raise ValueError("BodyCmd requires a nonempty joint vector")
         quat = view.RootQuat()
         command = BodyCmd(joints=motors,
                          protocol_version=view.ProtocolVersion(), action=view.Action(),

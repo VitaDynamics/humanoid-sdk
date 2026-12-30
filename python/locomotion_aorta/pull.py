@@ -497,7 +497,7 @@ class PullController(ExternalController):
             if not _matches_pull_candidate(candidate, self._runtime_binding.runtime_id):
                 return False
             if not isinstance(candidate, ControlStatus) and not _body_state_matches_roster(candidate, self._body_info):
-                return False
+                raise ValueError('BodyState joint counts differ from BodyInfo')
             commit()
             return True
 

@@ -1,6 +1,6 @@
 """Public generated BodyState v4 fixtures, independent of selected decoding internals."""
 import flatbuffers
-from test_body_codec import make_state, module
+from wire_body_fixtures import make_state, module
 
 
 def state_object(*, applied=False):

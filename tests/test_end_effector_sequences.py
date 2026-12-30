@@ -227,7 +227,7 @@ class EndEffectorSequenceTest(unittest.TestCase):
                 clock = FakeClock()
                 c = RecordingController(clock)
                 self.addCleanup(c.close)
-                reply = robot_info_reply()
+                reply = robot_info_reply(compact=False)
                 c.transport.get_robot_info = lambda timeout: replace(
                     reply, runtime_id=100, info=replace(reply.info, body=body_info()))
                 endpoints = [Endpoint(c, side, inhibited=reject) for side in

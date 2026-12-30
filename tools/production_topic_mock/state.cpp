@@ -9,7 +9,7 @@ namespace production_mock {
 std::vector<uint8_t> EncodeState(uint64_t id, const Output& output,
                                  uint64_t wall_us) {
   lowlevel::BodyStateT state;
-  state.protocol_version = 4;
+  state.protocol_version = kBodyStateVersion;
   // This Mock's own startup/tick snapshot, never inferred from a nonzero key.
   state.runtime_id = output.runtime;
   state.applied_policy_id = output.applied_policy_id;
@@ -25,15 +25,16 @@ std::vector<uint8_t> EncodeState(uint64_t id, const Output& output,
   state.ts_first_output_us = output.first_output_us;
   state.aorta_header = std::make_unique<aorta::sys::AortaHeaderT>();
   state.aorta_header->sequence = id;
-  state.aorta_header->publish_stamp_ns = wall_us * 1000;
+  state.aorta_header->publish_stamp_ns = wall_us * kNanosecondsPerMicrosecond;
   state.aorta_header->publisher_node = "production_topic_mock";
   for (size_t j = 0; j < kSlots; ++j) {
     state.virtual_joints.emplace_back(output.q[j], 0.f, 0.f);
     if (j == kUninstalledSlot) continue;
     state.virtual_joint_valid_mask |= uint64_t{1} << j;
-    state.motor_joints.emplace_back(0, 0, 0, output.q[j], 0.f, 0.f,
-                                    lowlevel::JointError_NONE, 22, 24, 4800,
-                                    lowlevel::BodySampleStatus_OK);
+    state.motor_joints.emplace_back(
+        0, 0, 0, output.q[j], 0.f, 0.f, lowlevel::JointError_NONE,
+        kMockMotorTemperatureC, kMockMosTemperatureC, kMockVoltage10mv,
+        lowlevel::BodySampleStatus_OK);
   }
   for (size_t j = 0; j < output.imu_q.size(); ++j) {
     const std::array<float, 3> zero{0, 0, 0}, acceleration{0, 0, 9.81f};
@@ -48,7 +49,7 @@ std::vector<uint8_t> EncodeState(uint64_t id, const Output& output,
 }
 void StampState(std::vector<uint8_t>& bytes, uint64_t wall_ns) {
   auto* state = lowlevel::GetMutableBodyState(bytes.data());
-  if (!state->mutate_ts_state_pub_us(wall_ns / 1000) ||
+  if (!state->mutate_ts_state_pub_us(wall_ns / kNanosecondsPerMicrosecond) ||
       !state->mutable_aorta_header()->mutate_publish_stamp_ns(wall_ns))
     throw std::runtime_error("BodyState publication stamp is absent");
 }

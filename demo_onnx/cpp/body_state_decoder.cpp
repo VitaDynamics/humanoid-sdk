@@ -1,23 +1,20 @@
 #include "body_state_decoder.h"
 #include "../../trace/native/codec_bridge.h"
 namespace lt = locomotion_trace;
-#include "native_body_pull.h"
-
 #include <pybind11/numpy.h>
 
 #include <cstdint>
 #include <memory>
-#include <limits>
 #include <stdexcept>
 #include <vector>
 
 #include "body_cmd_vendor/message/schemas/topic/lowlevel/body_state_generated.h"
+#include "native_body_pull.h"
 
 namespace py = pybind11;
 namespace {
 
 constexpr uint32_t kBodyStateVersion = 4;
-constexpr size_t kMaxJoints = 64;
 constexpr size_t kMaxImus = 8;
 constexpr size_t kImuValues = 17;
 constexpr size_t kImuStamps = 4;
@@ -40,18 +37,24 @@ py::tuple Floats(const flatbuffers::Array<float, N> *values) {
 }
 
 template <class T>
-void ReadVector(const flatbuffers::Vector<const T*>* input, size_t maximum,
-                std::vector<T>& output, bool required = true) {
+void CheckVector(const flatbuffers::Vector<const T*>* input, size_t maximum,
+                 bool required = true) {
   if (required && (!input || !input->size()))
     throw std::invalid_argument("BodyState requires motor and virtual joint vectors");
-  if (!input) return;
-  if (input->size() > maximum)
+  if (input && input->size() > maximum)
     throw std::invalid_argument("BodyState vector count outside supported range");
+}
+
+template <class T>
+void CopyVector(const flatbuffers::Vector<const T*>* input,
+                std::vector<T>& output) {
+  if (!input) return;
   output.reserve(input->size());
   for (const auto* item : *input) output.push_back(*item);
 }
 
-State ReadState(const uint8_t *data, size_t size, size_t offset) {
+const lowlevel::BodyState* VerifyState(const uint8_t* data, size_t size,
+                                       size_t offset) {
   if (offset == 0) {
     if (size < sizeof(flatbuffers::uoffset_t))
       throw std::invalid_argument("invalid BodyState root offset");
@@ -59,7 +62,6 @@ State ReadState(const uint8_t *data, size_t size, size_t offset) {
     if (offset == 0)
       throw std::invalid_argument("invalid BodyState root offset");
   }
-  State result;
   // A generated Python view can refer to an embedded table. Verify that
   // exact table offset rather than assuming the root starts at byte zero.
   if (size >= FLATBUFFERS_MAX_BUFFER_SIZE || offset > size ||
@@ -74,6 +76,17 @@ State ReadState(const uint8_t *data, size_t size, size_t offset) {
   if (view->protocol_version() != kBodyStateVersion)
     throw std::invalid_argument(
         "incompatible BodyState protocol_version; expected BodyState 4");
+  if (!view->runtime_id())
+    throw std::invalid_argument("BodyState requires nonzero runtime_id");
+  CheckVector(view->motor_joints(), lt::kMaxBodyJoints);
+  CheckVector(view->virtual_joints(), lt::kMaxBodyJoints);
+  CheckVector(view->imu_states(), kMaxImus, false);
+  return view;
+}
+
+State ReadState(const uint8_t* data, size_t size, size_t offset) {
+  const auto* view = VerifyState(data, size, offset);
+  State result;
   result.id = view->state_id();
   result.real = view->ts_state_real_us();
   result.pub = view->ts_state_pub_us();
@@ -82,8 +95,6 @@ State ReadState(const uint8_t *data, size_t size, size_t offset) {
   result.sequence = view->applied_sequence();
   result.output = view->ts_first_output_us();
   result.runtime_id = view->runtime_id();
-  if (!result.runtime_id)
-    throw std::invalid_argument("BodyState requires nonzero runtime_id");
   result.hw_base = view->ts_hw_base_us();
   result.virtual_mask = view->virtual_joint_valid_mask();
   result.policy = view->applied_policy_id();
@@ -91,9 +102,9 @@ State ReadState(const uint8_t *data, size_t size, size_t offset) {
   result.input_ts = view->applied_input_state_ts_us();
   result.stage_dt = view->applied_policy_stage_dt_us();
   result.infer_duration = view->applied_infer_duration_us();
-  ReadVector(view->motor_joints(), kMaxJoints, result.motors);
-  ReadVector(view->virtual_joints(), kMaxJoints, result.virtual_joints);
-  ReadVector(view->imu_states(), kMaxImus, result.imus, false);
+  CopyVector(view->motor_joints(), result.motors);
+  CopyVector(view->virtual_joints(), result.virtual_joints);
+  CopyVector(view->imu_states(), result.imus);
   return result;
 }
 
@@ -130,10 +141,6 @@ py::dict Scalars(const State& v) {
   return out;
 }
 
-uint64_t Timestamp(uint64_t base, int32_t delta) {
-  return base && delta != std::numeric_limits<int32_t>::min() ? base + delta : 0;
-}
-
 lt::Reference Capture(const State& v, lt::Sink* sink) {
   if (!sink) return {};
   lt::Record r{};
@@ -158,9 +165,9 @@ lt::Reference Capture(const State& v, lt::Sink* sink) {
                     uint64_t(0), uint64_t(0), v.input_ts})
     lt::Time(r, time);
   for (const auto& j : v.motors) {
-    lt::Time(r, Timestamp(v.hw_base, j.dt_acquired_hw_us()));
-    lt::Time(r, Timestamp(v.real, j.dt_ingested_us()));
-    lt::Time(r, Timestamp(v.real, j.dt_assembled_us()));
+    lt::Time(r, lt::BodyTimestamp(v.hw_base, j.dt_acquired_hw_us()));
+    lt::Time(r, lt::BodyTimestamp(v.real, j.dt_ingested_us()));
+    lt::Time(r, lt::BodyTimestamp(v.real, j.dt_assembled_us()));
   }
   return sink->decoded(sink->owner, r, lt::BodyDecode, 0);
 }
@@ -333,6 +340,12 @@ void BindBodyState(py::module_ &module) {
       },
       py::arg("payload"), py::arg("table_offset") = 0,
       py::arg("trace_sink") = py::none());
+  module.def("read_state_runtime_id", [](py::bytes input) {
+    const auto* data =
+        reinterpret_cast<const uint8_t*>(PyBytes_AS_STRING(input.ptr()));
+    const auto size = static_cast<size_t>(PyBytes_GET_SIZE(input.ptr()));
+    return VerifyState(data, size, 0)->runtime_id();
+  });
   module.attr("BODY_STATE_SCHEMA_SHA256") = BODY_STATE_SCHEMA_SHA256;
   module.attr("BODY_STATE_PROTOCOL_VERSION") = kBodyStateVersion;
   module.def(

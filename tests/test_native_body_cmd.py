@@ -15,9 +15,9 @@ from unittest import mock
 import flatbuffers
 from locomotion_aorta import BodyCmd, JointCmd, InvalidCommandError
 from locomotion_aorta.controller import _validate_command
-from locomotion_aorta.transport import _fill_body_cmd, _AortaTransport, BODY_CMD_TOPIC
+from locomotion_aorta.transport import _AortaTransport, BODY_CMD_TOPIC
 
-from test_body_codec import make_command
+from wire_body_fixtures import make_command, pack_command
 from test_controller import ControllerHarness
 
 try:
@@ -31,8 +31,7 @@ def oracle(command, stamp=123, node='codec', sequence=0):
     builder = flatbuffers.Builder(256)
     header = build_aorta_header(builder, publish_stamp_ns=stamp,
                                 publisher_node=node, sequence=sequence)
-    root = _fill_body_cmd(SimpleNamespace(body_cmd_module=importlib.import_module('lowlevel.BodyCmd')),
-                          command, builder, header)
+    root = pack_command(command, builder, header)
     builder.Finish(root)
     return bytes(builder.Output())
 
@@ -166,11 +165,10 @@ class NativeBodyCmdTest(unittest.TestCase):
                         '3', None, -1, 0, 2, 5, 2**32, 2**32 + 3,
                         2**63, 2**128, -(2**128)):
             command = dataclasses.replace(make_command(), protocol_version=version)
-            for encode in (lambda cmd: native.encode(cmd, 0, None, 0), oracle):
-                with self.subTest(version=version, type=type(version), encoder=encode):
-                    with self.assertRaises(ValueError) as raised:
-                        encode(command)
-                    self.assertIs(type(raised.exception), ValueError)
+            with self.subTest(version=version, value_type=type(version)):
+                with self.assertRaises(ValueError) as raised:
+                    native.encode(command, 0, None, 0)
+                self.assertIs(type(raised.exception), ValueError)
 
     def assertBytes(self, command, stamp=123, node='codec', sequence=0):
         expected = oracle(command, stamp, node, sequence)

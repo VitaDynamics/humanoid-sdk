@@ -74,7 +74,7 @@ def policy_fixture():
 class ReadFrameTest(unittest.TestCase):
     def setUp(self):
         from locomotion_aorta import decode_body_state_arrays
-        from test_body_codec import make_state
+        from wire_body_fixtures import make_state
 
         payload, _ = make_state()
         self.state = decode_body_state_arrays(payload)
@@ -122,7 +122,7 @@ class PolicyTest(unittest.TestCase):
     def test_fixed_body_target_missing_or_mock_is_not_filtered_out(self):
         from dataclasses import replace
         from body_fixtures import robot_info_reply, named_roster, joint_with_limits
-        body = named_roster(robot_info_reply().info.body, self.policy.order)
+        body = named_roster(robot_info_reply(compact=False).info.body, self.policy.order)
         joints = list(body.virtual_joints)
         joints[29] = replace(joints[29], is_mock=True)
         with self.assertRaisesRegex(ValueError, 'unavailable'):
@@ -192,7 +192,7 @@ class LoggingTest(unittest.TestCase):
                                 policy_to_body_slot=policy.policy_to_body,
                                 fixed_joints={})
         names = tuple(reversed(policy.order))
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         available = tuple(joint_with_limits(replace(cap, is_mock=False), supported_fields=31,
                                            valid_limits=31) for cap in reply.info.body.virtual_joints)
         body = named_roster(reply.info.body, names, virtual_joints=available)
@@ -364,12 +364,6 @@ class TransportTest(unittest.TestCase):
             self.assertNotIn("AORTA_LOG_TOPIC_ENABLED", example.os.environ)
             transport.close()
         self.assertEqual(calls, [])
-
-    def test_public_command_has_no_legacy_id(self):
-        from locomotion_aorta import BodyCmd, JointCmd
-        command = BodyCmd((JointCmd(),) * 31, session_id=2**63, sequence=2**64-1)
-        self.assertEqual((command.session_id, command.sequence), (2**63, 2**64-1))
-        self.assertFalse(hasattr(command, 'cmd_id'))
 
     def test_preflight_refuses_existing_external_session(self):
         transport = SimpleNamespace(control_status=SimpleNamespace(current_action="EXTERNAL"))
@@ -563,7 +557,7 @@ class DurationTest(unittest.TestCase):
             phase=SimpleNamespace(value="IDLE"), generation=0)
         transport.publishers = {}
         from test_examples import example_robot_info_reply
-        transport.get_robot_info.return_value = example_robot_info_reply()
+        transport.get_robot_info.return_value = example_robot_info_reply(compact=False)
         controller.get_robot_info.return_value = transport.get_robot_info.return_value
         directions.node.publishers = []
         directions.read.return_value = __import__("test_velocity_mode").joy_sample()

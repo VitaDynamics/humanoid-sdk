@@ -7,6 +7,9 @@ import sys
 import threading
 import time
 
+_MOCK_UNINSTALLED_SLOT = 14
+_CAPTURE_LIMIT = 65_000
+
 def require_installed_codec(sdk, native):
     """Reject source shadowing: the measured wheel must contain the codec."""
     prefix = Path(sys.prefix).resolve()
@@ -45,6 +48,7 @@ def main():
     import locomotion_aorta.transport as sdk
     import locomotion_aorta.controller as controller_module
     from locomotion_aorta import BodyCmd, JointCmd, ExternalController, ServiceStatus
+    from locomotion_aorta.body_types import BODY_SLOTS, _BODY_FIELD_ALL, _BODY_FIELD_Q, _BODY_FIELD_KP, _BODY_FIELD_KD
     from aorta.publisher import Publisher
     from locomotion_aorta import _body_cmd_native as native
     require_installed_codec(sdk, native)
@@ -90,12 +94,13 @@ def main():
     Publisher.publish_bytes = timed_publish
     transport = sdk.create_aorta_transport(node_name="sdk_ci_python", group="default")
     controller = ExternalController(_transport=transport)
+    position_fields = _BODY_FIELD_Q | _BODY_FIELD_KP | _BODY_FIELD_KD
     entered = False
 
     def callback(state):
         with lock:
             try:
-                if state.protocol_version != 4 or len(state.virtual_joints) != 31 or not 0 < state.state_id <= 65000:
+                if len(state.virtual_joints) != BODY_SLOTS or not 0 < state.state_id <= _CAPTURE_LIMIT:
                     raise ValueError("invalid state slots/sequence")
                 command = BodyCmd(
                     runtime_id=state.runtime_id,
@@ -104,7 +109,7 @@ def main():
                                     for i, m in enumerate(state.virtual_joints)))
                 built_ns = time.monotonic_ns()
                 built_realtime_ns = time.time_ns()
-                sent = controller.publish(command, target_names=target_names, required_fields=0x1f)
+                sent = controller.publish(command, target_names=target_names, required_fields=_BODY_FIELD_ALL)
                 returned_ns = time.monotonic_ns()
                 returned_realtime_ns = time.time_ns()
                 rows.append((sent.session_id, sent.sequence, state.state_id, timing.decode_ns, timing.decoded_ns,
@@ -112,7 +117,7 @@ def main():
                              timing.decode_realtime_ns, timing.decoded_realtime_ns, built_realtime_ns,
                              timing.fill_realtime_ns, timing.filled_realtime_ns,
                              timing.bytes_realtime_ns, returned_realtime_ns))
-                if len(rows) > 65000:
+                if len(rows) > _CAPTURE_LIMIT:
                     raise ValueError("capture limit exceeded")
             except Exception as error:
                 errors.append(repr(error))
@@ -120,17 +125,17 @@ def main():
     try:
         info = controller.get_robot_info(timeout=15.0)
         body = None if info.info is None else info.info.body
-        if (info.status != ServiceStatus.SUCCESS or body is None or len(body.virtual_joints) != 31
-                or len(body.motor_joints) != 30
+        if (info.status != ServiceStatus.SUCCESS or body is None or len(body.virtual_joints) != BODY_SLOTS
+                or len(body.motor_joints) != BODY_SLOTS - 1
                 or len(info.info.end_effectors) != 2
-                or tuple(body.virtual_joint_names) != tuple(f'mock_joint_{i}' for i in range(31))):
+                or tuple(body.virtual_joint_names) != tuple(f'mock_joint_{i}' for i in range(BODY_SLOTS))):
             raise ValueError("invalid actual Mock RobotInfo reply")
         # This synthetic benchmark fixture explicitly targets all slots except 14.
-        target_slots = tuple(i for i in range(31) if i != 14)
+        target_slots = tuple(i for i in range(BODY_SLOTS) if i != _MOCK_UNINSTALLED_SLOT)
         if any(body.virtual_joints[i].is_mock for i in target_slots):
             raise ValueError('synthetic benchmark target is unavailable')
-        if any(body.virtual_joints[i].limits.supported_fields & 0x19 != 0x19
-               or not body.virtual_joints[i].limits.valid_limits & 1 for i in target_slots):
+        if any(body.virtual_joints[i].limits.supported_fields & position_fields != position_fields
+               or not body.virtual_joints[i].limits.valid_limits & _BODY_FIELD_Q for i in target_slots):
             raise ValueError('synthetic benchmark target capability is unavailable')
         target_names = tuple(body.virtual_joint_names[i] for i in target_slots)
         running = controller.enter_external(timeout=15.0)

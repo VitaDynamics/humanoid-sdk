@@ -34,7 +34,7 @@ def client():
                     state = source.wait_state(0)
                     sent = controller.publish(BodyCmd(
                         joints=tuple(JointCmd() if i == 14 else
-                                     JointCmd(q=float(state.q[i]), kp=1, kd=.5)
+                                     JointCmd(q=float(state.virtual_q[i]), kp=1, kd=.5)
                                      for i in range(31)),
                         input_state_id=state.state_id,
                         input_state_ts_us=state.ts_state_real_us),

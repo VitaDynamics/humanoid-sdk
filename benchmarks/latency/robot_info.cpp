@@ -14,7 +14,7 @@ std::vector<uint8_t> MakeInfo(uint64_t runtime) {
   // Synthetic benchmark topology/capabilities, never reported as robot readback.
   lowlevel::RobotInfoT info;
   using namespace production_mock;
-  info.protocol_version = 3;
+  info.protocol_version = kRobotInfoVersion;
   info.ts_info_us = std::chrono::duration_cast<std::chrono::microseconds>(
       std::chrono::system_clock::now().time_since_epoch()).count();
   info.body = std::make_unique<lowlevel::BodyInfoT>();
