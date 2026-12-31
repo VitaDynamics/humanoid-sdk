@@ -13,11 +13,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 import flatbuffers
-from locomotion_aorta import BodyCmd, BodyJointCmd, InvalidCommandError
+from locomotion_aorta import BodyCmd, JointCmd, InvalidCommandError
 from locomotion_aorta.controller import _validate_command
-from locomotion_aorta.transport import _fill_body_cmd, _AortaTransport, BODY_CMD_TOPIC
+from locomotion_aorta.transport import _AortaTransport, BODY_CMD_TOPIC
 
-from test_body_codec import make_command
+from wire_body_fixtures import make_command, pack_command
 from test_controller import ControllerHarness
 
 try:
@@ -31,8 +31,7 @@ def oracle(command, stamp=123, node='codec', sequence=0):
     builder = flatbuffers.Builder(256)
     header = build_aorta_header(builder, publish_stamp_ns=stamp,
                                 publisher_node=node, sequence=sequence)
-    root = _fill_body_cmd(SimpleNamespace(body_cmd_module=importlib.import_module('lowlevel.BodyCmd')),
-                          command, builder, header)
+    root = pack_command(command, builder, header)
     builder.Finish(root)
     return bytes(builder.Output())
 
@@ -143,45 +142,33 @@ class NativeBodyCmdTest(unittest.TestCase):
                     bad = dataclasses.replace(prepared, command_flags=invalid)
                     sender.encode(dataclasses.replace(cmd, target=bad))
 
-    def test_motor_theta_v4_preserves_all_fields_in_native_and_python_encoders(self):
-        from locomotion_aorta import BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION
+    def test_bounded_joint_vectors_preserve_fields_in_both_encoders(self):
+        from locomotion_aorta import JointSpace
         from lowlevel.BodyCmd import BodyCmd as WireBodyCmd
-        self.assertEqual(BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION, 4)
-        self.assertEqual(native.BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION, 4)
-        for version in (3, 4):
-            command = dataclasses.replace(make_command(), protocol_version=version)
+        for count, space in ((30, JointSpace.MOTOR), (31, JointSpace.VIRTUAL), (64, JointSpace.MOTOR)):
+            joints = tuple(JointCmd(q=i) for i in range(count))
+            command = dataclasses.replace(make_command(), joints=joints, joint_space=space,
+                                          layout_fingerprint=2**63 + 7, infer_duration_us=901)
             wire = WireBodyCmd.GetRootAs(self.assertBytes(command))
-            self.assertEqual(wire.ProtocolVersion(), version)
+            self.assertEqual((wire.ProtocolVersion(), wire.JointsLength(), wire.JointSpace()),
+                             (6, count, space))
+            self.assertEqual((wire.LayoutFingerprint(), wire.InferDurationUs()), (2**63 + 7, 901))
             self.assertEqual((wire.RuntimeId(), wire.ControlId(), wire.SessionId(),
                               wire.Sequence(), wire.InputStateId()), (11, 13, 42, 7, 123))
-            for i, joint in enumerate(command.joints):
-                decoded = wire.Joints(i)
-                self.assertEqual((decoded.Q(), decoded.Dq(), decoded.Tau(), decoded.Kp(), decoded.Kd()),
-                                 (joint.q, joint.dq, joint.tau, joint.kp, joint.kd))
-
-    def test_motor_theta_v4_is_external_only(self):
-        from locomotion_aorta import BodyCmdAction
-        for action in (BodyCmdAction.HUMANOID_TRACKING, BodyCmdAction.UNKNOWN):
-            command = dataclasses.replace(make_command(), protocol_version=4, action=action)
-            with self.subTest(action=action):
-                with self.assertRaises(ValueError):
-                    native.encode(command, 0, None, 0)
-                with self.assertRaises(ValueError):
-                    oracle(command)
+            self.assertEqual(tuple(wire.Joints(i).Q() for i in range(count)), tuple(range(count)))
 
     def test_protocol_validation_matches_python_types_and_error_class(self):
         class IntSubclass(int):
             pass
 
-        for version in (True, False, IntSubclass(3), IntSubclass(4), 3.0, 4.0,
+        for version in (True, False, IntSubclass(6), 6.0, 4.0,
                         '3', None, -1, 0, 2, 5, 2**32, 2**32 + 3,
                         2**63, 2**128, -(2**128)):
             command = dataclasses.replace(make_command(), protocol_version=version)
-            for encode in (lambda cmd: native.encode(cmd, 0, None, 0), oracle):
-                with self.subTest(version=version, type=type(version), encoder=encode):
-                    with self.assertRaises(ValueError) as raised:
-                        encode(command)
-                    self.assertIs(type(raised.exception), ValueError)
+            with self.subTest(version=version, value_type=type(version)):
+                with self.assertRaises(ValueError) as raised:
+                    native.encode(command, 0, None, 0)
+                self.assertIs(type(raised.exception), ValueError)
 
     def assertBytes(self, command, stamp=123, node='codec', sequence=0):
         expected = oracle(command, stamp, node, sequence)
@@ -193,9 +180,9 @@ class NativeBodyCmdTest(unittest.TestCase):
     def test_seeded_random_headers_and_vectors_are_byte_exact(self):
         rng = random.Random(136)
         for i in range(256):
-            joints = tuple(BodyJointCmd(*(rng.uniform(-20, 20) for _ in range(5))) for _ in range(31))
+            joints = tuple(JointCmd(*(rng.uniform(-20, 20) for _ in range(5))) for _ in range(31))
             command = BodyCmd(joints, session_id=rng.randrange(2**64), sequence=rng.randrange(2**64),
-                              input_state_id=rng.randrange(2**64), input_state_ts_real_us=i,
+                              input_state_id=rng.randrange(2**64), input_state_ts_us=i,
                               ts_client_created_us=i, ts_client_send_us=i+1,
                               runtime_id=2**64-1, control_id=2**64-2)
             self.assertBytes(command, rng.randrange(2**64), ['codec', '', None, '机器人\x00SDK'][i % 4],
@@ -203,15 +190,15 @@ class NativeBodyCmdTest(unittest.TestCase):
 
     def test_defaults_root_quat_signed_zero_subnormal_and_action_presence(self):
         for value in [0., -0., 2**-149, -2**-149, float('nan'), float('inf'), -float('inf')]:
-            command = dataclasses.replace(make_command(), joints=(BodyJointCmd(q=value),)*31,
+            command = dataclasses.replace(make_command(), joints=(JointCmd(q=value),)*31,
                                           root_quat=(1., -0., 0., .5))
             self.assertBytes(command, 0, None, 0)
-        data = self.assertBytes(BodyCmd((BodyJointCmd(),)*31, runtime_id=11, control_id=13), 0, '', 0)
+        data = self.assertBytes(BodyCmd((JointCmd(),)*31, runtime_id=11, control_id=13), 0, '', 0)
         view = importlib.import_module('lowlevel.BodyCmd').BodyCmd.GetRootAs(data)
         self.assertNotEqual(view._tab.Offset(6), 0)  # action id1 even at default18
 
     def test_controller_rejects_invalid_metadata_before_native_encoding(self):
-        for field in ('input_state_id', 'input_state_ts_real_us',
+        for field in ('input_state_id', 'input_state_ts_us',
                       'ts_client_created_us'):
             invalid_values = [-1, 2**64, 1.5, 'x']
             if field != 'ts_client_created_us':
@@ -227,7 +214,7 @@ class NativeBodyCmdTest(unittest.TestCase):
         h.controller.enter_external(.1)
         for created in (None, 0.0, 0):
             with self.subTest(created=created), mock.patch(
-                    'locomotion_aorta.controller.time.monotonic_ns', return_value=1234567890):
+                    'locomotion_aorta.controller.time.time_ns', return_value=1234567890):
                 sent = h.controller.publish(dataclasses.replace(
                     make_command(), ts_client_created_us=created), target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
             self.assertEqual(sent.ts_client_created_us, 1234567)
@@ -242,10 +229,10 @@ class NativeBodyCmdTest(unittest.TestCase):
         h.controller.enter_external(.1)
         for integer in (np.int64, np.uint64):
             command = dataclasses.replace(make_command(), input_state_id=integer(5),
-                input_state_ts_real_us=integer(6), ts_client_created_us=integer(7),
+                input_state_ts_us=integer(6), ts_client_created_us=integer(7),
                 ts_client_send_us='ignored', root_quat=object())
             sent = h.controller.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
-            self.assertEqual((sent.input_state_id, sent.input_state_ts_real_us,
+            self.assertEqual((sent.input_state_id, sent.input_state_ts_us,
                               sent.ts_client_created_us), (5, 6, 7))
             self.assertEqual(sent.root_quat, (1., 0., 0., 0.))
             self.assertIsInstance(sent.ts_client_send_us, int)
@@ -286,16 +273,16 @@ class NativeBodyCmdTest(unittest.TestCase):
 
     def test_controller_validation_population_and_type_rules_retained(self):
         for value in [True, 'x', math.nan, math.inf]:
-            joints = list(make_command().joints);joints[0] = BodyJointCmd(q=value)
+            joints = list(make_command().joints);joints[0] = JointCmd(q=value)
             with self.assertRaises(InvalidCommandError): _validate_command(BodyCmd(tuple(joints)))
         for value in [True, math.nan, math.inf]:
-            joints = list(make_command().joints);joints[14] = BodyJointCmd(q=value);c = BodyCmd(tuple(joints))
+            joints = list(make_command().joints);joints[14] = JointCmd(q=value);c = BodyCmd(tuple(joints))
             with self.assertRaises(InvalidCommandError): _validate_command(c)
             self.assertBytes(dataclasses.replace(c, runtime_id=11, control_id=13))
         _validate_command(make_command())
-        for count in [0, 30, 32]:
-            with self.assertRaises(InvalidCommandError): _validate_command(BodyCmd((BodyJointCmd(),)*count))
-            with self.assertRaises(ValueError): native.encode(BodyCmd((BodyJointCmd(),)*count), 0, None, 0)
+        for count in [0, 65, 128]:
+            with self.assertRaises(InvalidCommandError): _validate_command(BodyCmd((JointCmd(),)*count))
+            with self.assertRaises(ValueError): native.encode(BodyCmd((JointCmd(),)*count), 0, None, 0)
 
     def test_raw_adapter_keeps_core_clock_node_policy_and_failure_sequence(self):
         from locomotion_aorta._native_body_codec import NativeBodyPublisher
@@ -320,8 +307,8 @@ class NativeBodyCmdTest(unittest.TestCase):
         from locomotion_aorta._native_body_codec import NativeBodyPublisher
         pub = Publisher()
         adapter = NativeBodyPublisher(pub, importlib.import_module('body_cmd_schema_meta'))
-        outer = dataclasses.replace(make_command(), joints=(BodyJointCmd(q=0.25),) * 31)
-        inner = dataclasses.replace(make_command(), joints=(BodyJointCmd(q=-0.5),) * 31)
+        outer = dataclasses.replace(make_command(), joints=(JointCmd(q=0.25),) * 31)
+        inner = dataclasses.replace(make_command(), joints=(JointCmd(q=-0.5),) * 31)
 
         class ReentrantCommand:
             def __getattr__(self, name):
@@ -430,7 +417,7 @@ class NativeBodyCmdTest(unittest.TestCase):
                 self.assertGreater(capacity, 0)
                 command = dataclasses.replace(
                     make_command(), session_id=2**64-1, sequence=2**64-1,
-                    input_state_id=2**64-1, input_state_ts_real_us=2**64-1,
+                    input_state_id=2**64-1, input_state_ts_us=2**64-1,
                     ts_client_created_us=2**64-1, ts_client_send_us=2**64-1,
                     runtime_id=2**64-1, control_id=2**64-1,
                     action=14, root_quat=(1., -0., 0., .5))
@@ -466,8 +453,8 @@ class NativeBodyCmdTest(unittest.TestCase):
         self.addCleanup(adapter.close)
         capacity = adapter._header.body_capacity_bytes
         command = make_command()
-        with self.assertRaisesRegex(ValueError, '31-slot tuple'):
-            adapter.publish(dataclasses.replace(command, joints=command.joints + (BodyJointCmd(),)),
+        with self.assertRaisesRegex(ValueError, 'joint count outside supported range'):
+            adapter.publish(dataclasses.replace(command, joints=(JointCmd(),) * 65),
                             guard=lambda send: send())
         self.assertEqual(pub.sent, [])
         self.assertEqual(adapter._header.body_capacity_bytes, capacity)
@@ -535,7 +522,7 @@ class NativeBodyCmdTest(unittest.TestCase):
     def test_schema_mismatch_fails_before_publish(self):
         from locomotion_aorta._native_body_codec import NativeBodyPublisher
         pub = Publisher()
-        with self.assertRaisesRegex(RuntimeError, 'pinned BodyCmd3'):
+        with self.assertRaisesRegex(RuntimeError, 'pinned BodyCmd6'):
             NativeBodyPublisher(pub, SimpleNamespace(SCHEMA_HASH_HEX='wrong', SCHEMA_BFBS=b''))
         self.assertFalse(pub.sent)
 
@@ -551,7 +538,7 @@ class NativeBodyCmdTest(unittest.TestCase):
         pub = Publisher()
         meta = importlib.import_module('body_cmd_schema_meta')
         with mock.patch.object(native, 'BODY_CMD_PROTOCOL_VERSION', 2):
-            with self.assertRaisesRegex(RuntimeError, 'BodyCmd3 contract'):
+            with self.assertRaisesRegex(RuntimeError, 'BodyCmd6 contract'):
                 NativeBodyPublisher(pub, meta)
         self.assertFalse(pub.sent)
 
@@ -607,7 +594,7 @@ class PublishTimingTest(unittest.TestCase):
         self.assertEqual(trace['outcome'], 'returned')
         for field in ['condition_wait_ns','validation_ns','session_replace_ns','transport_call_wall_ns','publish_total_ns']:
             self.assertGreaterEqual(trace[field],0)
-        bad=dataclasses.replace(make_command(),joints=(BodyJointCmd(q=True),)*31)
+        bad=dataclasses.replace(make_command(),joints=(JointCmd(q=True),)*31)
         with self.assertRaises(InvalidCommandError):h.controller.publish(bad, target_names=_BODY_TEST_TARGETS, required_fields=0x1f)
         trace=h.controller.publish_timing;self.assertNotIn('session_id',trace)
         self.assertEqual(trace['error_type'],'InvalidCommandError')

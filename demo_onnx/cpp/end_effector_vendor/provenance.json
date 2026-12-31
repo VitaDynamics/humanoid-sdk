@@ -1,7 +1,7 @@
 {
-  "schema_commit": "1cdfc4c1f47eccb142734e36d2aec041a8725727",
-  "schema_tree": "59437486f90d3401ce82564d185df19479cb9ece",
-  "source": "Schema run 51238945885 native artifact 17624580495. Canonical native headers reside in body_cmd_vendor.",
+  "schema_commit": "e5ede4f10c8dca280285d3f46c62e1ca38614a2d",
+  "schema_tree": "dd7f54152a43f5f7bf7aa89b1c539921ea94db10",
+  "source": "Schema run 52757538675 native artifact 18244805295. Canonical native headers reside in body_cmd_vendor.",
   "headers_sha256": {
     "message/schemas/topic/lowlevel/end_effector_cmd_generated.h": "ab7497521cf5c95c16142fc70ba1bde40bc284ce7d0695d6ce595b6bac327ba6",
     "message/schemas/topic/lowlevel/end_effector_state_generated.h": "59fde4b0fb1f4908790faf2774b4892c73e75cb4a5b09654970ab5b63a37ba53",
@@ -17,8 +17,10 @@
     "message/schemas/system/aorta_base_generated.h": "fde3ee3fad85501632552fe45abdb4793dc0b2995c1ce06db62d7ab2487a3be6"
   },
   "flatbuffers_version": "25.12.19",
-  "wheel_version": "0.1.10",
-  "wheel_sha256": "a3d00d77b3ce00975ffd2541fcf5909fbd7ce08587f8ebe1769d726f766917fa",
-  "binding_note": "Official humanoid-msgs-0.1.10 exposes the BrainCo 6-axis current capability and command flags. Aorta 2026.11.23 supplies the native header and RX APIs.",
-  "native_provenance_sha256": "d3052ad8160e19afa5aa3741f98db1f97632d69ba9fd90b1111fd83fdb4bf9cb"
+  "wheel_version": "0.2.0",
+  "wheel_sha256": "f692b95424bbf1b2c8fe42966416adb5b1bf0608c35198e5aac173431a37e00d",
+  "binding_note": "End-effector schemas match the prior release byte for byte. Aorta 2026.11.23 supplies the native header and RX APIs.",
+  "native_provenance_sha256": "7c964aab6d79871607c5e51abcce03e6ce4365f9ad2ac1626d411735f082babb",
+  "schema_release_tag": "humanoid-msgs-0.2.0",
+  "wheel": "vbot_humanoid_msgs-0.2.0-py3-none-any.whl"
 }

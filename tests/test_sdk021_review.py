@@ -21,6 +21,7 @@ payload = joy_tests.payload
 class PullReviewTest(unittest.TestCase):
     def test_real_unknown_phase_and_truncated_status_are_skipped(self):
         import flatbuffers
+        from locomotion_sdk.ControlActionPhase import ControlActionPhase
         from locomotion_sdk.ControlStatus import ControlStatus, ControlStatusT
         from locomotion_aorta.transport import _decode_control_status
         from locomotion_aorta import ExternalPhase
@@ -31,6 +32,7 @@ class PullReviewTest(unittest.TestCase):
         ring = t._pulls[CONTROL_STATUS_TOPIC]
         def wire(phase):
             obj = ControlStatusT()
+            obj.protocolVersion = 5
             obj.currentAction = 'EXTERNAL'
             obj.actionPhase = phase
             builder = flatbuffers.Builder(64)
@@ -43,7 +45,7 @@ class PullReviewTest(unittest.TestCase):
             ring.samples.append(S(payload=data))
             self.assertIs(t.poll_control_status(), good)
         self.assertEqual(t.status_decode_errors, 2)
-        ring.samples.append(S(payload=wire(8)))
+        ring.samples.append(S(payload=wire(ControlActionPhase.EMERGENCY)))
         self.assertEqual(t.poll_control_status().phase, ExternalPhase.EMERGENCY)
 
     def test_bad_status_keeps_good_snapshot_counts_and_recovers(self):
@@ -322,7 +324,7 @@ class VelocityReviewTest(unittest.TestCase):
             phase=S(value='IDLE'), generation=0)
         transport.publishers = {}
         from test_examples import example_robot_info_reply
-        controller.get_robot_info.return_value = example_robot_info_reply()
+        controller.get_robot_info.return_value = example_robot_info_reply(compact=False)
         controller.exit_external.return_value = S(current_action='PASSIVE', phase=S(value='IDLE'))
         directions.read.return_value = __import__("test_velocity_mode").joy_sample()
         before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
@@ -355,7 +357,7 @@ class TeleopReviewTest(unittest.TestCase):
         from examples.teleop_policy.teleop_policy import live
         clock, stop = S(now=10.), threading.Event()
         body, state = fixtures.fixture()
-        for joint in state.joints:
+        for joint in state.motor_joints:
             joint.q = joint.dq = 0.
         status = S(phase='RUNNING', current_action='EXTERNAL', generation=1,
                    client_id=9, control_id=13, reject_count=0, timeout_hold=False)
@@ -374,7 +376,7 @@ class TeleopReviewTest(unittest.TestCase):
             declared = tuple((fixtures.METADATA['joint_names'] + ',' +
                               fixtures.METADATA['upper_joint_names']).split(','))
             self.assertEqual(target_names, declared)
-            self.assertEqual(set(target_names), set(body.joint_names) - {'waist_roll_joint'})
+            self.assertEqual(set(target_names), set(body.virtual_joint_names) - {'waist_roll_joint'})
             self.assertEqual(required_fields, 0x19)
             self.published.append(clock.now)
             if len(self.published) == 3:

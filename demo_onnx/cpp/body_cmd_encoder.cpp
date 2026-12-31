@@ -26,6 +26,8 @@ namespace py = pybind11;
 namespace {
 using Clock = std::chrono::steady_clock;
 using Stamp = Clock::time_point;
+constexpr uint32_t kBodyCmdVersion = 6;
+constexpr size_t kJointCmdFields = 5;
 int64_t Ns(Stamp from, Stamp to) {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(to - from)
       .count();
@@ -41,12 +43,19 @@ float Float(py::handle value, double *observed = nullptr) {
   return result;
 }
 
-void WriteBody(flatbuffers::FlatBufferBuilder& builder,
-               const std::array<lowlevel::BodyJointCmd, 31>& values,
-               uint32_t protocol, const std::array<uint64_t, 6>& fields,
-               uint8_t action, const std::optional<std::array<float, 4>>& quat,
-               uint64_t runtime, uint64_t control, uint64_t stamp,
-               const std::string& publisher_node, uint64_t header_sequence) {
+struct BodyCommand {
+  std::vector<lowlevel::JointCmd> joints;
+  uint64_t session{}, sequence{}, input_id{}, input_ts{}, created{}, sent{};
+  uint64_t runtime{}, control{}, fingerprint{};
+  uint32_t infer_duration{};
+  lowlevel::BodyCmdAction action{lowlevel::BodyCmdAction_EXTERNAL};
+  lowlevel::JointSpace joint_space{lowlevel::JointSpace_VIRTUAL};
+  std::optional<std::array<float, 4>> quat;
+};
+
+void WriteBody(flatbuffers::FlatBufferBuilder& builder, const BodyCommand& command,
+               uint64_t stamp, const std::string& publisher_node,
+               uint64_t header_sequence) {
   auto string = publisher_node.empty()
                     ? flatbuffers::Offset<flatbuffers::String>()
                     : builder.CreateString(publisher_node);
@@ -56,25 +65,29 @@ void WriteBody(flatbuffers::FlatBufferBuilder& builder,
   if (!publisher_node.empty()) header.add_publisher_node(string);
   header.add_sequence(header_sequence);
   const auto header_offset = header.Finish();
-  const auto vector = builder.CreateVectorOfStructs(values.data(), values.size());
+  const auto vector = builder.CreateVectorOfStructs(command.joints);
   lowlevel::BodyCmdBuilder body(builder);
   body.add_aorta_header(header_offset);
   body.add_joints(vector);
   builder.ForceDefaults(true);
-  body.add_protocol_version(protocol);
-  body.add_session_id(fields[0]);
-  body.add_sequence(fields[1]);
-  body.add_input_state_id(fields[2]);
-  body.add_input_state_ts_real_us(fields[3]);
-  body.add_ts_client_created_us(fields[4]);
-  body.add_ts_client_send_us(fields[5]);
-  body.add_action(static_cast<lowlevel::BodyCmdAction>(action));
-  if (quat) {
-    lowlevel::RootQuatWxyz value((*quat)[0], (*quat)[1], (*quat)[2], (*quat)[3]);
+  body.add_protocol_version(kBodyCmdVersion);
+  body.add_session_id(command.session);
+  body.add_sequence(command.sequence);
+  body.add_input_state_id(command.input_id);
+  body.add_input_state_ts_us(command.input_ts);
+  body.add_ts_client_created_us(command.created);
+  body.add_ts_client_send_us(command.sent);
+  body.add_layout_fingerprint(command.fingerprint);
+  body.add_infer_duration_us(command.infer_duration);
+  body.add_joint_space(command.joint_space);
+  body.add_action(command.action);
+  if (command.quat) {
+    const auto& q = *command.quat;
+    lowlevel::RootQuatWxyz value(q[0], q[1], q[2], q[3]);
     body.add_root_quat(&value);
   }
-  body.add_runtime_id(runtime);
-  body.add_control_id(control);
+  body.add_runtime_id(command.runtime);
+  body.add_control_id(command.control);
   builder.ForceDefaults(false);
   builder.Finish(body.Finish());
 }
@@ -101,17 +114,15 @@ class BodyAllocator final : public flatbuffers::DefaultAllocator {
 };
 
 size_t BodyCapacity(const std::string& publisher_node) {
-  // Only header zero/nonzero presence changes this fixed 31-axis layout.
-  // These are private sizing buffers, never submitted as commands.
-  std::array<lowlevel::BodyJointCmd, 31> values{};
-  const std::array<uint64_t, 6> fields{};
-  const std::optional<std::array<float, 4>> quat(std::array<float, 4>{1, 0, 0, 0});
+  // Size the cold header context for the largest accepted joint vector.
+  BodyCommand command;
+  command.joints.resize(lt::kMaxBodyJoints);
+  command.quat = std::array<float, 4>{1, 0, 0, 0};
   BodyAllocator allocation;
   for (uint64_t stamp : {uint64_t{0}, uint64_t{1}}) {
     for (uint64_t sequence : {uint64_t{0}, uint64_t{1}}) {
       flatbuffers::FlatBufferBuilder builder(256, &allocation);
-      WriteBody(builder, values, 3, fields, 18, quat, 0, 0, stamp,
-                publisher_node, sequence);
+      WriteBody(builder, command, stamp, publisher_node, sequence);
     }
   }
   return allocation.Maximum();
@@ -166,57 +177,61 @@ py::tuple Encode(py::object command, uint64_t stamp, py::object node,
                  const std::string *prepared_node = nullptr,
                  size_t body_capacity = 0, lt::Sink *sink = nullptr) {
   const auto trace_begin = sink ? lt::NowUs() : 0;
-  std::array<std::array<double, 5>, 31> requested;
   const auto begin = measure ? Clock::now() : Stamp{};
-  py::object joints = command.attr("joints");
-  if (!py::isinstance<py::tuple>(joints) || py::len(joints) != 31)
-    throw py::value_error("BodyCmd requires a 31-slot tuple");
-  std::array<lowlevel::BodyJointCmd, 31> values;
-  size_t joint_index = 0;
+  const py::object version = command.attr("protocol_version");
+  if (!PyLong_CheckExact(version.ptr()) || PyLong_AsLong(version.ptr()) != kBodyCmdVersion)
+    throw py::value_error("BodyCmd requires protocol version 6");
+  const py::object joints = command.attr("joints");
+  if (!py::isinstance<py::tuple>(joints))
+    throw py::value_error("BodyCmd requires a joint tuple");
+  const auto count = py::len(joints);
+  if (count == 0 || count > lt::kMaxBodyJoints)
+    throw py::value_error("BodyCmd joint count outside supported range");
+
+  BodyCommand value;
+  value.joints.reserve(count);
+  std::vector<std::array<double, kJointCmdFields>> requested(sink ? count : 0);
+  const char* field_names[] = {"q", "dq", "tau", "kp", "kd"};
   for (auto joint : joints) {
-    std::array<float, 5> row;
-    const char *names[] = {"q", "dq", "tau", "kp", "kd"};
+    std::array<float, kJointCmdFields> row;
     for (size_t i = 0; i < row.size(); ++i)
-      row[i] = Float(joint.attr(names[i]),
-                     sink ? &requested[joint_index][i] : nullptr);
-    values[joint_index++] = lowlevel::BodyJointCmd(row[0], row[1], row[2],
-                                                  row[3], row[4]);
+      row[i] = Float(joint.attr(field_names[i]),
+                     sink ? &requested[value.joints.size()][i] : nullptr);
+    value.joints.emplace_back(row[0], row[1], row[2], row[3], row[4]);
   }
-  py::object protocol_value = command.attr("protocol_version");
-  if (!PyLong_CheckExact(protocol_value.ptr()))
-    throw py::value_error("BodyCmd requires protocol version 3 or 4");
-  int protocol_overflow = 0;
-  const auto protocol =
-      PyLong_AsLongAndOverflow(protocol_value.ptr(), &protocol_overflow);
-  if (protocol_overflow || (protocol != 3 && protocol != 4))
-    throw py::value_error("BodyCmd requires protocol version 3 or 4");
-  std::array<uint64_t, 6> fields;
-  const char *names[] = {"session_id",           "sequence",
-                         "input_state_id",       "input_state_ts_real_us",
-                         "ts_client_created_us", "ts_client_send_us"};
-  for (size_t i = 0; i < fields.size(); ++i)
-    fields[i] = command.attr(names[i]).cast<uint64_t>();
-  const auto action = command.attr("action").cast<uint8_t>();
-  if (protocol == 4 && action != lowlevel::BodyCmdAction_EXTERNAL)
-    throw py::value_error("BodyCmd protocol version 4 requires EXTERNAL action");
-  py::object runtime_value = command.attr("runtime_id");
-  py::object control_value = command.attr("control_id");
-  if (!PyLong_CheckExact(runtime_value.ptr()) || !PyLong_CheckExact(control_value.ptr()))
+  value.session = command.attr("session_id").cast<uint64_t>();
+  value.sequence = command.attr("sequence").cast<uint64_t>();
+  value.input_id = command.attr("input_state_id").cast<uint64_t>();
+  value.input_ts = command.attr("input_state_ts_us").cast<uint64_t>();
+  value.created = command.attr("ts_client_created_us").cast<uint64_t>();
+  value.sent = command.attr("ts_client_send_us").cast<uint64_t>();
+  value.fingerprint = command.attr("layout_fingerprint").cast<uint64_t>();
+  value.infer_duration = command.attr("infer_duration_us").cast<uint32_t>();
+  value.action = static_cast<lowlevel::BodyCmdAction>(command.attr("action").cast<uint8_t>());
+  value.joint_space = static_cast<lowlevel::JointSpace>(command.attr("joint_space").cast<uint8_t>());
+  if (value.joint_space != lowlevel::JointSpace_VIRTUAL &&
+      value.joint_space != lowlevel::JointSpace_MOTOR)
+    throw py::value_error("BodyCmd requires a known joint space");
+
+  const py::object runtime = command.attr("runtime_id");
+  const py::object control = command.attr("control_id");
+  if (!PyLong_CheckExact(runtime.ptr()) || !PyLong_CheckExact(control.ptr()))
     throw py::value_error("BodyCmd runtime and control IDs must be uint64");
-  const auto runtime = runtime_value.cast<uint64_t>();
-  const auto control = control_value.cast<uint64_t>();
-  if (runtime == 0 || control == 0)
+  value.runtime = runtime.cast<uint64_t>();
+  value.control = control.cast<uint64_t>();
+  if (value.runtime == 0 || value.control == 0)
     throw py::value_error("BodyCmd requires nonzero runtime and control IDs");
-  std::optional<std::array<float, 4>> quat;
-  py::object root = command.attr("root_quat");
-  if (root.is_none() && action != 14) quat = std::array<float, 4>{1, 0, 0, 0};
-  if (root.is_none() && action == 14)
-    throw py::value_error("tracking BodyCmd requires root_quat");
-  if (!root.is_none()) {
+  const py::object root = command.attr("root_quat");
+  if (root.is_none()) {
+    if (value.action == lowlevel::BodyCmdAction_HUMANOID_TRACKING)
+      throw py::value_error("tracking BodyCmd requires root_quat");
+    value.quat = std::array<float, 4>{1, 0, 0, 0};
+  } else {
     if (py::len(root) != 4)
       throw py::value_error("root_quat requires four values");
-    quat.emplace();
-    for (size_t i = 0; i < 4; ++i) (*quat)[i] = Float(root[py::int_(i)]);
+    value.quat.emplace();
+    for (size_t i = 0; i < value.quat->size(); ++i)
+      (*value.quat)[i] = Float(root[py::int_(i)]);
   }
   std::string node_storage;
   const auto& publisher_node = prepared_node ? *prepared_node
@@ -229,26 +244,27 @@ py::tuple Encode(py::object command, uint64_t stamp, py::object node,
   BodyAllocator allocation(body_capacity);
   flatbuffers::FlatBufferBuilder builder(body_capacity ? body_capacity : 256,
                                          &allocation);
-  WriteBody(builder, values, protocol, fields, action, quat, runtime, control,
-            stamp, publisher_node, header_sequence);
+  WriteBody(builder, value, stamp, publisher_node, header_sequence);
   if (sink) {
     lt::Record wanted{}, wire{};
     wanted.kind = wire.kind = 4;
     wanted.stream = wire.stream = 1;
-    wanted.ids[6] = wire.ids[6] = runtime;
-    wanted.ids[7] = wire.ids[7] = control;
-    wanted.ids[8] = wire.ids[8] = fields[0];
-    wanted.ids[9] = wire.ids[9] = fields[1];
-    wanted.ids[10] = wire.ids[10] = fields[2];
+    wanted.ids[6] = wire.ids[6] = value.runtime;
+    wanted.ids[7] = wire.ids[7] = value.control;
+    wanted.ids[8] = wire.ids[8] = value.session;
+    wanted.ids[9] = wire.ids[9] = value.sequence;
+    wanted.ids[10] = wire.ids[10] = value.input_id;
     for (auto *r : {&wanted, &wire}) {
-      lt::Integer(*r, 31);
-      lt::Integer(*r, protocol);
-      lt::Time(*r, fields[4]);
-      lt::Time(*r, fields[5]);
-      lt::Time(*r, fields[3]);
+      lt::Integer(*r, count);
+      lt::Integer(*r, kBodyCmdVersion);
+      lt::Integer(*r, value.joint_space);
+      lt::Integer(*r, value.infer_duration);
+      lt::Time(*r, value.created);
+      lt::Time(*r, value.sent);
+      lt::Time(*r, value.input_ts);
     }
-    for (size_t field = 0; field < 5; ++field)
-      for (size_t i = 0; i < 31; ++i) {
+    for (size_t field = 0; field < kJointCmdFields; ++field)
+      for (size_t i = 0; i < count; ++i) {
         lt::Value(wanted, requested[i][field]);
         lt::Value(wire, static_cast<float>(requested[i][field]));
       }
@@ -520,8 +536,36 @@ PYBIND11_MODULE(_body_cmd_native, module) {
   BindBodyState(module);
   BindEndEffectorFeedback(module);
   module.attr("BODY_SCHEMA_SHA256") = BODY_CMD_SCHEMA_SHA256;
-  module.attr("BODY_CMD_PROTOCOL_VERSION") = 3;
-  module.attr("BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION") = 4;
+  module.def("read_command_joints", [](py::buffer input, size_t offset) {
+    py::bytes owned =
+        py::reinterpret_steal<py::bytes>(PyObject_Bytes(input.ptr()));
+    if (!owned) throw py::error_already_set();
+    const auto* data =
+        reinterpret_cast<const uint8_t*>(PyBytes_AS_STRING(owned.ptr()));
+    const auto size = static_cast<size_t>(PyBytes_GET_SIZE(owned.ptr()));
+    if (size >= FLATBUFFERS_MAX_BUFFER_SIZE || offset > size ||
+        size - offset < sizeof(flatbuffers::soffset_t) ||
+        offset % alignof(flatbuffers::soffset_t))
+      throw py::value_error("invalid BodyCmd table offset");
+    flatbuffers::Verifier verifier(data, size);
+    const auto* view =
+        reinterpret_cast<const lowlevel::BodyCmd*>(data + offset);
+    if (!verifier.VerifyTable(view))
+      throw py::value_error("invalid BodyCmd FlatBuffer");
+    if (view->protocol_version() != kBodyCmdVersion)
+      throw py::value_error("incompatible BodyCmd protocol_version");
+    const auto* joints = view->joints();
+    if (!joints || joints->size() == 0 || joints->size() > lt::kMaxBodyJoints)
+      throw py::value_error("BodyCmd joint count outside supported range");
+    py::tuple rows(joints->size());
+    for (size_t index = 0; index < joints->size(); ++index) {
+      const auto* joint = joints->Get(index);
+      rows[index] = py::make_tuple(joint->q(), joint->dq(), joint->tau(),
+                                   joint->kp(), joint->kd());
+    }
+    return rows;
+  });
+  module.attr("BODY_CMD_PROTOCOL_VERSION") = kBodyCmdVersion;
   module.attr("EE_CMD_SCHEMA_SHA256") = EE_CMD_SCHEMA_SHA256;
   module.attr("EE_CMD_PROTOCOL_VERSION") = 2;
   py::class_<EECommandContext>(module, "EECommandContext")

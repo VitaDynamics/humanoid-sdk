@@ -14,7 +14,8 @@ try:
 except ImportError:
     raise unittest.SkipTest('install .[wbc-tracking-demo] to run tracking math tests')
 
-from locomotion_aorta import ControlStatus, ExternalPhase, BodyImuSample, BodyImuState
+from locomotion_aorta import ControlStatus, ExternalPhase
+from body_fixtures import sample_imu
 from locomotion_aorta.wbc_tracking_policy import (
     CONTRACT_KEY, Contract, Motion, WbcTrackingPolicy, yaw_quaternion,
 )
@@ -99,18 +100,18 @@ class TrackingMathTest(unittest.TestCase):
 
     def test_hip_selected_by_location_not_array_order(self):
         state = example.synthetic_state(self.p)
-        trunk = BodyImuSample(1, BodyImuState((0.,)*4, (0.,)*3, (0.,)*3, (0.,)*3), 6)
+        trunk = sample_imu(location=1, status=6)
         good = replace(state, imu_states=(trunk, state.imu_states[0]))
         q, _, quat, _ = self.p.state(good)
         np.testing.assert_equal(q, self.p.contract.default)
         np.testing.assert_equal(quat, [1., 0., 0., 0.])
         for bad in (replace(state, imu_states=(trunk,)),
-                    replace(state, attitude_valid=False),
-                    replace(state, joints=state.joints[:30]),
+                    replace(state, virtual_joint_valid_mask=0),
+                    replace(state, virtual_joints=state.virtual_joints[:30]),
                     replace(state, imu_states=(replace(state.imu_states[0], status=6),)),
                     replace(state, imu_states=(state.imu_states[0],)*2),
-                    replace(state, imu_states=(replace(state.imu_states[0], state=replace(state.imu_states[0].state, quaternion=(0.,)*4)),)),
-                    replace(state, imu_states=(replace(state.imu_states[0], state=replace(state.imu_states[0].state, quaternion=(.7, .7, 0., 0.))),))):
+                    replace(state, imu_states=(replace(state.imu_states[0], quaternion=(0.,)*4),)),
+                    replace(state, imu_states=(replace(state.imu_states[0], quaternion=(.7, .7, 0., 0.)),))):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.p.state(bad)
 
@@ -119,9 +120,9 @@ class TrackingMathTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.p.decode(bad)
         state = example.synthetic_state(self.p)
-        motors = (replace(state.joints[0], q=float('nan')),)+state.joints[1:]
+        motors = (replace(state.virtual_joints[0], q=float('nan')),)+state.virtual_joints[1:]
         with self.assertRaises(ValueError):
-            self.p.state(replace(state, joints=motors))
+            self.p.state(replace(state, virtual_joints=motors))
 
     def test_unknown_model_layout_fails(self):
         with self.assertRaises(ValueError):
@@ -191,7 +192,7 @@ class FakeController:
     def __init__(self, p, clock):
         self.clock, self.state = clock, example.synthetic_state(p)
         self.status = ControlStatus(1, 'EXTERNAL', ExternalPhase.RUNNING,
-                                    9, 13, generation=9)
+                                    9, 13, generation=9, active_joint_space=1)
         self.commands, self.exits, self.enters = [], 0, 0
         self.advance = True
 
@@ -244,7 +245,7 @@ class TrackingLoopTest(unittest.TestCase):
                          [(c.session_id, c.sequence) for c in commands])
         self.assertTrue(all(r['session_id'] > 2**63 and r['sequence'] > 2**63 for r in rows))
         self.assertEqual(len(set(c.input_state_id for c in commands)), 3)
-        self.assertTrue(all(c.input_state_ts_real_us > 0 for c in commands))
+        self.assertTrue(all(c.input_state_ts_us > 0 for c in commands))
         for i, row in enumerate(rows):
             self.assertTrue(all(isinstance(row[f'S{n}'], int) for n in range(2, 7)))
             self.assertEqual(row['publish_result'], 'returned')

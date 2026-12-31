@@ -91,8 +91,8 @@ def _observe_zero_dwell(frame, target, *, body, body_info, monotonic, emit):
         raise ValueError('zero dwell requires at least one feedback sample')
     for sample in range(samples):
         state = frame(target)  # Retains the lifecycle's safety/protocol checks.
-        error = max(abs(state.q[i] - target[i]) for i in target_slots)
-        speed = max(abs(state.dq[i]) for i in target_slots)
+        error = max(abs(state.virtual_q[i] - target[i]) for i in target_slots)
+        speed = max(abs(state.virtual_dq[i]) for i in target_slots)
         peak_error = max(peak_error, error)
         peak_speed = max(peak_speed, speed)
         emit(f'ZERO_DWELL observation_only=true sample={sample + 1} '
@@ -123,7 +123,7 @@ def run_external(controller, command_loop, options, *, body,
     if body_enabled:
         info = body.require_body_info(controller, timeout)
         hold_slots = body._body_target_slots(info, require_zero=body_pose == 'zero')
-        hold_names = tuple(info.joint_names[i] for i in hold_slots)
+        hold_names = tuple(info.virtual_joint_names[i] for i in hold_slots)
         plan = None
         if body_pose == 'zero':
             module = _load_sibling_module('ee_fixed_stand_pose', 'fixed_stand_pose/fixed_stand_pose.py')
@@ -132,12 +132,12 @@ def run_external(controller, command_loop, options, *, body,
             controller, body_info=info, timeout=timeout, sleep=sleep, monotonic=monotonic,
             target_slots=hold_slots, position_limit_tolerance_rad=BODY_MEASURED_LIMIT_TOLERANCE_RAD)
         if plan is None:
-            pose = tuple(min(max(float(q), info.joints[i].q_min), info.joints[i].q_max)
-                         if i in hold_slots else 0.0 for i, q in enumerate(initial.q))
+            pose = tuple(min(max(float(q), info.virtual_joints[i].limits.q_min), info.virtual_joints[i].limits.q_max)
+                         if i in hold_slots else 0.0 for i, q in enumerate(initial.virtual_q))
             for i in hold_slots:
-                if pose[i] != float(initial.q[i]):
-                    emit(f'body hold target clamped: {info.joint_names[i]} '
-                         f'measured={float(initial.q[i]):.6f} target={pose[i]:.6f} rad')
+                if pose[i] != float(initial.virtual_q[i]):
+                    emit(f'body hold target clamped: {info.virtual_joint_names[i]} '
+                         f'measured={float(initial.virtual_q[i]):.6f} target={pose[i]:.6f} rad')
         else:
             pose = plan.measured(initial, position_limit_tolerance_rad=BODY_MEASURED_LIMIT_TOLERANCE_RAD)
         hold = body._position_command(pose)
@@ -170,9 +170,9 @@ def run_external(controller, command_loop, options, *, body,
                                       position_limit_tolerance_rad=BODY_MEASURED_LIMIT_TOLERANCE_RAD)
             pose = plan.measured(initial, position_limit_tolerance_rad=BODY_MEASURED_LIMIT_TOLERANCE_RAD)
             for i in hold_slots:
-                if pose[i] != float(initial.q[i]):
-                    emit(f'body zero start clamped: {info.joint_names[i]} '
-                         f'measured={float(initial.q[i]):.6f} target={pose[i]:.6f} rad')
+                if pose[i] != float(initial.virtual_q[i]):
+                    emit(f'body zero start clamped: {info.virtual_joint_names[i]} '
+                         f'measured={float(initial.virtual_q[i]):.6f} target={pose[i]:.6f} rad')
         last_id = initial.state_id if initial is not None else None
         last_change = monotonic()
         next_publish = monotonic()
@@ -207,14 +207,14 @@ def run_external(controller, command_loop, options, *, body,
             if stale:
                 raise RuntimeError('body lowstate became stale')
             if check_hold:
-                errors = tuple(float(state.q[i]) - pose[i] for i in hold_slots)
+                errors = tuple(float(state.virtual_q[i]) - pose[i] for i in hold_slots)
                 for i, error in zip(hold_slots, errors):
                     hold_peak_abs_error[i] = max(hold_peak_abs_error[i], abs(error))
                 if any(abs(e) > BODY_HOLD_POSITION_TOLERANCE_RAD for e in errors):
                     details = [
-                        f'{info.joint_names[i]}[{i}] target={pose[i]:.6f} '
-                        f'actual={state.q[i]:.6f} error={error:.6f} '
-                        f'dq={state.dq[i]:.6f}'
+                        f'{info.virtual_joint_names[i]}[{i}] target={pose[i]:.6f} '
+                        f'actual={state.virtual_q[i]:.6f} error={error:.6f} '
+                        f'dq={state.virtual_dq[i]:.6f}'
                         for i, error in zip(hold_slots, errors)
                     ]
                     raise RuntimeError(
@@ -228,7 +228,7 @@ def run_external(controller, command_loop, options, *, body,
                 return state
             if plan is None:
                 command = replace(hold, input_state_id=state.state_id,
-                                  input_state_ts_real_us=state.ts_state_real_us)
+                                  input_state_ts_us=state.ts_state_real_us)
             else:
                 plan.measured(state, position_limit_tolerance_rad=BODY_MEASURED_LIMIT_TOLERANCE_RAD)
                 q = pose if target is None else target(now) if callable(target) else target

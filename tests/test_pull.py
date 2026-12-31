@@ -9,7 +9,7 @@ from types import SimpleNamespace as S
 from unittest.mock import patch, Mock
 from locomotion_aorta import PullController,PullStateSource,PullTransport,ExternalControlTimeoutError
 from locomotion_aorta import ControlAck,ControlStatus,ControlOperation,ExternalPhase
-from locomotion_aorta import BodyCmd,BodyJointCmd,ControllerClosedError,NotRunningError
+from locomotion_aorta import BodyCmd,JointCmd,ControllerClosedError,NotRunningError
 from locomotion_aorta.transport import BODY_CMD_TOPIC,BODY_STATE_TOPIC,CONTROL_STATUS_TOPIC,CONTROL_REQUEST_TOPIC
 from fake_transport import FakeTransport
 
@@ -65,7 +65,7 @@ class PullTest(unittest.TestCase):
             with self.subTest(name=name):
                 t = self.transport(
                     node=S(create_subscriber_typed=lambda *a, **kw: S(close=lambda: None)),
-                    get_robot_info=lambda timeout: robot_info_reply())
+                    get_robot_info=lambda timeout: robot_info_reply(compact=False))
                 t._publish_trace = threading.local()
                 t._capture_publish_timing = False
                 entered, release = threading.Event(), threading.Event()
@@ -88,15 +88,15 @@ class PullTest(unittest.TestCase):
                     if request.operation == ControlOperation.COMMIT:
                         t._pulls[CONTROL_STATUS_TOPIC].samples.append(S(payload=ControlStatus(
                             status_seq=1, current_action='EXTERNAL', phase=ExternalPhase.RUNNING,
-                            client_id=9, control_id=13, generation=42, runtime_id=11)))
+                            client_id=9, control_id=13, generation=42, runtime_id=11, active_joint_space=1)))
                 t._publish_control = control
                 c.enter_external(.2)
-                with running_call(lambda: c.publish(BodyCmd(tuple((BodyJointCmd() for _ in range(31)))), target_names=_BODY_TEST_TARGETS, required_fields=25), release=release, join_timeout=2) as errors:
+                with running_call(lambda: c.publish(BodyCmd(tuple((JointCmd() for _ in range(31)))), target_names=_BODY_TEST_TARGETS, required_fields=25), release=release, join_timeout=2) as errors:
                     self.assertTrue(entered.wait(2))
                     if change is not None:
                         status = ControlStatus(status_seq=2, current_action='EXTERNAL',
                             phase=ExternalPhase.RUNNING, client_id=9, control_id=13,
-                            generation=42, runtime_id=11)
+                            generation=42, runtime_id=11, active_joint_space=1)
                         t._pulls[CONTROL_STATUS_TOPIC].samples.append(S(payload=replace(status, **change)))
                 self.assertEqual(len(sent), int(allowed))
                 self.assertEqual(len(errors), int(not allowed))
@@ -118,7 +118,7 @@ class PullTest(unittest.TestCase):
             active = c.enter_control('HUMANOID_TELEOP', .2)
             before = list(t.published)
             with self.assertRaises(NotRunningError):
-                c.publish(BodyCmd(tuple(BodyJointCmd() for _ in range(31))), target_names=_BODY_TEST_TARGETS, required_fields=0x19)
+                c.publish(BodyCmd(tuple(JointCmd() for _ in range(31))), target_names=_BODY_TEST_TARGETS, required_fields=0x19)
             self.assertEqual(t.published, before)
             self.assertEqual(c._next_external_sequence, 1)
             self.assertEqual(c._control_context().generation, active.generation)
@@ -296,10 +296,10 @@ class PullTest(unittest.TestCase):
         t._wait_body_state=lambda timeout:t.wait_state(timeout).body_state()
         def publish(topic,req):
             if topic!=CONTROL_REQUEST_TOPIC:return
-            t.emit('/sdk/foot_humanoid/control/ack',ControlAck(request_id=req.request_id,operation=req.operation,accepted=not reject,client_id=9,control_id=13,runtime_id=11))
+            t.emit('/control/ack',ControlAck(request_id=req.request_id,operation=req.operation,accepted=not reject,client_id=9,control_id=13,runtime_id=11))
             if not missing_status and req.operation in(ControlOperation.COMMIT,ControlOperation.CANCEL):
                 cancel=req.operation==ControlOperation.CANCEL
-                t.emit(CONTROL_STATUS_TOPIC,ControlStatus(status_seq=2 if cancel else 1,current_action='PASSIVE'if cancel else action,phase=ExternalPhase.IDLE if cancel else ExternalPhase.RUNNING,client_id=9,control_id=13,generation=42,runtime_id=11))
+                t.emit(CONTROL_STATUS_TOPIC,ControlStatus(status_seq=2 if cancel else 1,current_action='PASSIVE'if cancel else action,phase=ExternalPhase.IDLE if cancel else ExternalPhase.RUNNING,client_id=9,control_id=13,generation=42,runtime_id=11, active_joint_space=1))
         t.on_publish=publish;c=PullController(client_id=7,_transport=t);c.get_robot_info(.1);self.addCleanup(c.close);return c,t
 
     def test_enter_cancel_original_ack_lease_generation_no_body_callback(self):
@@ -311,22 +311,22 @@ class PullTest(unittest.TestCase):
     def test_reservation_drains_pending_generation_and_revocation(self):
         c,t=self.fixture()
         c.enter_external(.2)
-        command=BodyCmd(joints=tuple(BodyJointCmd() for _ in range(31)))
+        command=BodyCmd(joints=tuple(JointCmd() for _ in range(31)))
         first=c.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x19)
         t.emit(CONTROL_STATUS_TOPIC,ControlStatus(
             status_seq=2,current_action='EXTERNAL',phase=ExternalPhase.RUNNING,
-            client_id=9,control_id=13,generation=84,runtime_id=11))
+            client_id=9,control_id=13,generation=84,runtime_id=11, active_joint_space=1))
         second=c.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x19)
         self.assertEqual((first.session_id,first.sequence),(42,1))
         self.assertEqual((second.session_id,second.sequence),(84,1))
         t.emit(CONTROL_STATUS_TOPIC,ControlStatus(
             status_seq=3,current_action='PASSIVE',phase=ExternalPhase.IDLE,
-            client_id=9,control_id=13,generation=84,runtime_id=11))
+            client_id=9,control_id=13,generation=84,runtime_id=11, active_joint_space=1))
         with self.assertRaises(NotRunningError):c.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x19)
         self.assertEqual([m for topic,m in t.published if topic==BODY_CMD_TOPIC],[first,second])
         t.emit(CONTROL_STATUS_TOPIC,ControlStatus(
             status_seq=4,current_action='EXTERNAL',phase=ExternalPhase.RUNNING,
-            client_id=9,control_id=13,generation=84,runtime_id=11))
+            client_id=9,control_id=13,generation=84,runtime_id=11, active_joint_space=1))
         resumed=c.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x19)
         self.assertEqual((resumed.session_id,resumed.sequence),(84,2))
 
@@ -337,7 +337,7 @@ class PullTest(unittest.TestCase):
         sent_at_close = list(transport.published)
         transport.emit(CONTROL_STATUS_TOPIC, replace(
             owned, status_seq=2, generation=84))
-        command = BodyCmd(joints=tuple(BodyJointCmd() for _ in range(31)))
+        command = BodyCmd(joints=tuple(JointCmd() for _ in range(31)))
 
         with patch.object(transport, 'poll_control_status',
                           wraps=transport.poll_control_status) as poll:
@@ -358,7 +358,7 @@ class PullTest(unittest.TestCase):
                 with self.subTest(phase=phase, foreign=foreign):
                     controller, transport = self.fixture()
                     owned = controller.enter_external(.2)
-                    command = BodyCmd(joints=tuple(BodyJointCmd() for _ in range(31)))
+                    command = BodyCmd(joints=tuple(JointCmd() for _ in range(31)))
                     first = controller.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x19)
                     requests = [message for topic, message in transport.published
                                 if topic == CONTROL_REQUEST_TOPIC]
@@ -387,7 +387,7 @@ class PullTest(unittest.TestCase):
             with self.subTest(generation=generation):
                 controller, transport = self.fixture()
                 owned = controller.enter_external(.2)
-                command = BodyCmd(joints=tuple(BodyJointCmd() for _ in range(31)))
+                command = BodyCmd(joints=tuple(JointCmd() for _ in range(31)))
                 first = controller.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x19)
                 transport.emit(CONTROL_STATUS_TOPIC, replace(
                     owned, status_seq=2, generation=generation))
@@ -405,7 +405,7 @@ class PullTest(unittest.TestCase):
     def test_status_poll_failure_does_not_send_retry_cancel_or_consume_key(self):
         controller, transport = self.fixture()
         controller.enter_external(.2)
-        command = BodyCmd(joints=tuple(BodyJointCmd() for _ in range(31)))
+        command = BodyCmd(joints=tuple(JointCmd() for _ in range(31)))
         first = controller.publish(command, target_names=_BODY_TEST_TARGETS, required_fields=0x19)
         sent_before_poll = list(transport.published)
 
@@ -446,7 +446,7 @@ class PullTest(unittest.TestCase):
         pull._callbacks[CONTROL_STATUS_TOPIC]=[callback]
         pull._pulls[CONTROL_STATUS_TOPIC].samples.append(S(payload=ControlStatus(
             status_seq=2,current_action='EXTERNAL',phase=ExternalPhase.RUNNING,
-            client_id=9,control_id=13,generation=84,runtime_id=11)))
+            client_id=9,control_id=13,generation=84,runtime_id=11, active_joint_space=1)))
 
         def poll():
             publish_polling.set()
@@ -459,7 +459,7 @@ class PullTest(unittest.TestCase):
             except BaseException as error:errors.append(error)
 
         def publish():
-            try:published.append(c.publish(BodyCmd(joints=tuple(BodyJointCmd() for _ in range(31))), target_names=_BODY_TEST_TARGETS, required_fields=0x19))
+            try:published.append(c.publish(BodyCmd(joints=tuple(JointCmd() for _ in range(31))), target_names=_BODY_TEST_TARGETS, required_fields=0x19))
             except BaseException as error:errors.append(error)
 
         receiver=threading.Thread(target=drain,daemon=True)
@@ -499,11 +499,11 @@ class PullTest(unittest.TestCase):
         pull._callbacks[CONTROL_STATUS_TOPIC]=[callback]
         pull._pulls[CONTROL_STATUS_TOPIC].samples.append(S(payload=ControlStatus(
             status_seq=2,current_action='EXTERNAL',phase=ExternalPhase.RUNNING,
-            client_id=9,control_id=13,generation=84,runtime_id=11)))
+            client_id=9,control_id=13,generation=84,runtime_id=11, active_joint_space=1)))
         t.poll_control_status=pull.poll_control_status
 
         def publish():
-            try:c.publish(BodyCmd(joints=tuple(BodyJointCmd() for _ in range(31))), target_names=_BODY_TEST_TARGETS, required_fields=0x19)
+            try:c.publish(BodyCmd(joints=tuple(JointCmd() for _ in range(31))), target_names=_BODY_TEST_TARGETS, required_fields=0x19)
             except BaseException as error:errors.append(error)
 
         def close():
@@ -592,8 +592,8 @@ class RuntimeIdentityPullR3Test(unittest.TestCase):
                 entered.set()
                 if not release.wait(2):
                     raise AssertionError('late-discovery barrier not released')
-                return replace(robot_info_reply(), runtime_id=12)
-            return robot_info_reply()
+                return replace(robot_info_reply(compact=False), runtime_id=12)
+            return robot_info_reply(compact=False)
         transport.get_robot_info = reply
         with running_call(lambda: source.get_robot_info(0.1), release=release, join_timeout=2) as errors:
             self.assertTrue(entered.wait(1))
@@ -609,7 +609,7 @@ class RuntimeIdentityPullR3Test(unittest.TestCase):
         class Reader(FakeTransport):
             def __init__(self):
                 super().__init__()
-                self.reply = replace(robot_info_reply(), runtime_id=11)
+                self.reply = replace(robot_info_reply(compact=False), runtime_id=11)
                 self.state = S(runtime_id=11)
             def get_robot_info(self, timeout):
                 return self.reply
@@ -641,7 +641,7 @@ class PullCandidateCommitR3Test(unittest.TestCase):
         from body_fixtures import robot_info_reply
         transport = PullTest().transport()
         transport._candidate_gate = None
-        transport.get_robot_info = lambda timeout: robot_info_reply()
+        transport.get_robot_info = lambda timeout: robot_info_reply(compact=False)
         transport.close = lambda: setattr(transport, '_closed', True)
         source = PullStateSource(_transport=transport)
         self.addCleanup(source.close)
@@ -650,7 +650,7 @@ class PullCandidateCommitR3Test(unittest.TestCase):
 
     def test_real_ring_rejects_foreign_runtime_before_both_state_caches(self):
         import flatbuffers
-        from test_body_codec import make_state, module
+        from wire_body_fixtures import make_state, module
         source, transport = self.make_source()
         ring = transport._pulls[BODY_STATE_TOPIC]
         def sample(runtime, error, stamp):
@@ -661,19 +661,19 @@ class PullCandidateCommitR3Test(unittest.TestCase):
         arrays_a = source.wait_state(0)
         body_a = transport._wait_body_state(0)
         accepted_a = transport._latest_sample
-        self.assertEqual((int(arrays_a.error_code[0]), body_a.joints[0].error_code), (3, 3))
+        self.assertEqual((int(arrays_a.motor_error_code[0]), body_a.motor_joints[0].error_code), (3, 3))
         clocks = (arrays_a.received_monotonic_ns, arrays_a.received_realtime_ns,
                   arrays_a.pull_context_receive_stamp_ns)
         self.assertEqual(clocks[2], 41)
 
         for arrays in (True, False):
             obj = module('BodyState').BodyStateT.InitFromObj(make_state(runtime_id=11)[1])
-            obj.joints = None
+            obj.motorJoints = None
             builder = flatbuffers.Builder(1)
             builder.Finish(obj.Pack(builder))
             ring.samples.append(S(payload=bytes(builder.Output()), context=S(receive_stamp_ns=40)))
             read = source.wait_state if arrays else transport._wait_body_state
-            with self.assertRaisesRegex(ValueError, '31 joint slots'):
+            with self.assertRaisesRegex(ValueError, 'requires motor and virtual joint vectors'):
                 read(0)
             self.assertIs(transport._latest_sample, accepted_a)
             self.assertIs(source.wait_state(0), arrays_a)
@@ -697,9 +697,9 @@ class PullCandidateCommitR3Test(unittest.TestCase):
 
         ring.samples.append(sample(11, 9, 44))
         body_c = transport._wait_body_state(0)
-        self.assertEqual(body_c.joints[0].error_code, 9)
+        self.assertEqual(body_c.motor_joints[0].error_code, 9)
         arrays_c = source.wait_state(0)
-        self.assertEqual(int(arrays_c.error_code[0]), 9)
+        self.assertEqual(int(arrays_c.motor_error_code[0]), 9)
         self.assertEqual(arrays_c.pull_context_receive_stamp_ns, 44)
         self.assertIsNot(transport._latest_sample, accepted_a)
         self.assertIsNot(arrays_c, arrays_a)
@@ -707,9 +707,9 @@ class PullCandidateCommitR3Test(unittest.TestCase):
     def test_real_status_ring_keeps_last_valid_on_foreign_runtime(self):
         source, transport = self.make_source()
         ring = transport._pulls[CONTROL_STATUS_TOPIC]
-        a = ControlStatus(1, 'PASSIVE', ExternalPhase.IDLE, runtime_id=11)
-        b = ControlStatus(2, 'EXTERNAL', ExternalPhase.RUNNING, runtime_id=99)
-        c = ControlStatus(3, 'PASSIVE', ExternalPhase.IDLE, runtime_id=11)
+        a = ControlStatus(1, 'PASSIVE', ExternalPhase.IDLE, runtime_id=11, active_joint_space=1)
+        b = ControlStatus(2, 'EXTERNAL', ExternalPhase.RUNNING, runtime_id=99, active_joint_space=1)
+        c = ControlStatus(3, 'PASSIVE', ExternalPhase.IDLE, runtime_id=11, active_joint_space=1)
         ring.samples.append(S(payload=a))
         self.assertIs(source.control_status, a)
         ring.samples.append(S(payload=b))
@@ -744,12 +744,12 @@ class PullCandidateCommitR3Test(unittest.TestCase):
 
     def test_controller_uses_same_gate_for_native_and_array_ring_reads(self):
         from body_fixtures import robot_info_reply
-        from test_body_codec import make_state
+        from wire_body_fixtures import make_state
         transport = PullTest().transport()
         transport._candidate_gate = None
         transport.node = S(create_subscriber_typed=lambda *a, **kw: S(close=lambda: None))
         transport.subscriptions = []
-        transport.get_robot_info = lambda timeout: robot_info_reply()
+        transport.get_robot_info = lambda timeout: robot_info_reply(compact=False)
         transport.close = lambda: setattr(transport, '_closed', True)
         controller = PullController(client_id=7, _transport=transport)
         self.addCleanup(controller.close)
@@ -769,8 +769,8 @@ class PullCandidateCommitR3Test(unittest.TestCase):
         self.assertEqual(arrays_a.pull_context_receive_stamp_ns, 61)
         ring.samples.append(sample(11, 6, 63))
         arrays_c = controller.wait_state(0)
-        self.assertEqual(int(arrays_c.error_code[0]), 6)
-        self.assertEqual(controller.wait_body_state(0).joints[0].error_code, 6)
+        self.assertEqual(int(arrays_c.motor_error_code[0]), 6)
+        self.assertEqual(controller.wait_body_state(0).motor_joints[0].error_code, 6)
         self.assertEqual(arrays_c.pull_context_receive_stamp_ns, 63)
 
 

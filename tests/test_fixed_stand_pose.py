@@ -1,3 +1,4 @@
+from body_fixtures import joint_with_limits, named_roster
 """Synthetic T034 exercise; no robot, model, lease transport or CAN hardware."""
 from dataclasses import replace
 import math
@@ -18,15 +19,15 @@ from test_teleop_policy import NAMES
 
 
 def body_info():
-    info = replace(robot_info_reply().info.body, joint_names=NAMES, roster_version=1)
-    caps = list(info.joints)
+    info = named_roster(robot_info_reply(compact=False).info.body, NAMES)
+    caps = list(info.virtual_joints)
     for i in (4, 5, 10, 11):
-        caps[i] = replace(caps[i], valid_limits=1,
+        caps[i] = joint_with_limits(caps[i], valid_limits=1,
                           q_min=-.751 if i in (4, 10) else -.43625,
                           q_max=.414 if i in (4, 10) else .43625,
                           dq_min=0., dq_max=0., tau_min=0., tau_max=0.,
                           kp_min=0., kp_max=0., kd_min=0., kd_max=0.)
-    return replace(info, joints=tuple(caps))
+    return replace(info, virtual_joints=tuple(caps))
 
 
 class ZeroPoseTest(unittest.TestCase):
@@ -34,7 +35,7 @@ class ZeroPoseTest(unittest.TestCase):
         clock = clock or FakeClock()
         c = RecordingController(clock, **options)
         self.addCleanup(c.close)
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         selected = info or body_info()
         c.transport.get_robot_info = lambda timeout: replace(
             reply, runtime_id=100, info=replace(reply.info, body=selected))
@@ -50,8 +51,8 @@ class ZeroPoseTest(unittest.TestCase):
 
     def test_frozen_gain_mapping_and_adapter_q_only_limits(self):
         info = body_info()
-        self.assertEqual((info.joints[4].supported_fields, info.joints[4].valid_limits,
-                          info.joints[4].kp_min, info.joints[4].kp_max), (31, 1, 0., 0.))
+        self.assertEqual((info.virtual_joints[4].limits.supported_fields, info.virtual_joints[4].limits.valid_limits,
+                          info.virtual_joints[4].limits.kp_min, info.virtual_joints[4].limits.kp_max), (31, 1, 0., 0.))
         plan = FixedStandPose(info)
         self.assertEqual(plan.profile['robot_source_head'], 'fda136e91b47e6771026043ae69a8b48b756122e')
         gains = plan.profile['joint_gains']
@@ -67,13 +68,13 @@ class ZeroPoseTest(unittest.TestCase):
         info = body_info()
         plan = FixedStandPose(info)
         self.assertEqual(len(plan.targets), 30)
-        self.assertTrue(info.joints[14].is_mock)
-        self.assertNotIn(info.joint_names[14], plan.targets)
-        caps = list(info.joints)
+        self.assertTrue(info.virtual_joints[14].is_mock)
+        self.assertNotIn(info.virtual_joint_names[14], plan.targets)
+        caps = list(info.virtual_joints)
         caps[0] = replace(caps[0], is_mock=True)
-        self.assertNotEqual(caps[0].supported_fields, 0)
+        self.assertNotEqual(caps[0].limits.supported_fields, 0)
         with self.assertRaisesRegex(ValueError, 'targets unavailable'):
-            FixedStandPose(replace(info, joints=tuple(caps)))
+            FixedStandPose(replace(info, virtual_joints=tuple(caps)))
 
     def test_zero_dwell_cannot_succeed_without_a_sample(self):
         events = []
@@ -84,9 +85,9 @@ class ZeroPoseTest(unittest.TestCase):
 
     def test_measured_hold_accepts_positive_range_but_zero_mode_rejects(self):
         info = body_info()
-        caps = list(info.joints)
-        caps[0] = replace(caps[0], q_min=.2, q_max=1.2)
-        info = replace(info, joints=tuple(caps))
+        caps = list(info.virtual_joints)
+        caps[0] = joint_with_limits(caps[0], q_min=.2, q_max=1.2)
+        info = replace(info, virtual_joints=tuple(caps))
         c, clock = self.controller(info=info)
         c.measured_q[0] = .7
         run_external(c, lambda frame: frame(), gripper_demo._MotionOptions(body_pose='measured', timeout=1),
@@ -118,10 +119,10 @@ class ZeroPoseTest(unittest.TestCase):
 
     def test_bad_zero_targets_list_all_joints_before_prepare(self):
         info = body_info()
-        caps = list(info.joints)
-        caps[3] = replace(caps[3], q_min=.01)
-        caps[9] = replace(caps[9], q_max=-.01)
-        c, clock = self.controller(info=replace(info, joints=tuple(caps)))
+        caps = list(info.virtual_joints)
+        caps[3] = joint_with_limits(caps[3], q_min=.01)
+        caps[9] = joint_with_limits(caps[9], q_max=-.01)
+        c, clock = self.controller(info=replace(info, virtual_joints=tuple(caps)))
         with self.assertRaises(ValueError) as caught:
             self.run_zero(c, clock, lambda f: self.fail('loop must not run'))
         self.assertIn('left_knee_joint', str(caught.exception))
@@ -132,9 +133,9 @@ class ZeroPoseTest(unittest.TestCase):
     def test_missing_q_range_or_start_outside_info_rejected_before_prepare(self):
         for missing in (False, True):
             info = body_info()
-            caps = list(info.joints)
-            caps[0] = replace(caps[0], valid_limits=0) if missing else replace(caps[0], q_max=.01)
-            c, clock = self.controller(info=replace(info, joints=tuple(caps)))
+            caps = list(info.virtual_joints)
+            caps[0] = joint_with_limits(caps[0], valid_limits=0) if missing else joint_with_limits(caps[0], q_max=.01)
+            c, clock = self.controller(info=replace(info, virtual_joints=tuple(caps)))
             with self.assertRaises(ValueError if missing else RuntimeError):
                 self.run_zero(c, clock, lambda f: self.fail('must not enter'))
             self.assertNotIn('enter_external', c.calls)
@@ -143,11 +144,11 @@ class ZeroPoseTest(unittest.TestCase):
         for upper in (False, True):
             with self.subTest(upper=upper):
                 info = body_info()
-                caps = list(info.joints)
-                caps[29] = replace(caps[29], q_min=-.523599, q_max=.523599)
-                info = replace(info, joints=tuple(caps))
+                caps = list(info.virtual_joints)
+                caps[29] = joint_with_limits(caps[29], q_min=-.523599, q_max=.523599)
+                info = replace(info, virtual_joints=tuple(caps))
                 c, clock = self.controller(info=info, follow_commands=False)
-                boundary = caps[29].q_max if upper else caps[29].q_min
+                boundary = caps[29].limits.q_max if upper else caps[29].limits.q_min
                 c.measured_q[29] = boundary + (.000706 if upper else -.000706)
                 events = []
                 run_external(c, lambda frame: (frame(), frame()),
@@ -163,9 +164,9 @@ class ZeroPoseTest(unittest.TestCase):
 
     def test_zero_trajectory_clamps_latest_post_entry_start_to_nominal_limit(self):
         info = body_info()
-        caps = list(info.joints)
-        caps[29] = replace(caps[29], q_min=-.523599, q_max=.523599)
-        info = replace(info, joints=tuple(caps))
+        caps = list(info.virtual_joints)
+        caps[29] = joint_with_limits(caps[29], q_min=-.523599, q_max=.523599)
+        info = replace(info, virtual_joints=tuple(caps))
         c, clock = self.controller(info=info)
         enter = c.enter_external
 
@@ -178,7 +179,7 @@ class ZeroPoseTest(unittest.TestCase):
         events = []
         self.run_zero(c, clock, lambda frame: frame(), events)
         commands = self.commands(c)
-        self.assertEqual(commands[0].joints[29].q, caps[29].q_max)
+        self.assertEqual(commands[0].joints[29].q, caps[29].limits.q_max)
         self.assertTrue(all(j.q == 0 for j in commands[-1].joints))
         for cmd in commands:
             FixedStandPose(info).check(tuple(j.q for j in cmd.joints))
@@ -191,12 +192,12 @@ class ZeroPoseTest(unittest.TestCase):
             for sign in (-1, 1):
                 with self.subTest(pose=pose, sign=sign):
                     info = body_info()
-                    caps = list(info.joints)
-                    caps[29] = replace(caps[29], q_min=-.5, q_max=.5)
-                    info = replace(info, joints=tuple(caps))
+                    caps = list(info.virtual_joints)
+                    caps[29] = joint_with_limits(caps[29], q_min=-.5, q_max=.5)
+                    info = replace(info, virtual_joints=tuple(caps))
                     c, clock = self.controller(info=info)
                     c.measured_q[29] = sign * (.5 + math.radians(3) + 1e-6)
-                    with self.assertRaisesRegex(RuntimeError, r'motor\[29\].*outside BodyInfo'):
+                    with self.assertRaisesRegex(RuntimeError, r'virtual joint\[29\].*outside BodyInfo'):
                         run_external(c, lambda frame: self.fail('must not enter motion'),
                             gripper_demo._MotionOptions(body_pose=pose, timeout=1), body=body,
                             sleep=clock.sleep, monotonic=clock.monotonic, emit=lambda _: None)
@@ -205,13 +206,13 @@ class ZeroPoseTest(unittest.TestCase):
 
     def test_tolerance_helpers_default_to_strict_and_commands_remain_strict(self):
         info = body_info()
-        caps = list(info.joints)
-        caps[29] = replace(caps[29], q_min=-.5, q_max=.5)
-        info = replace(info, joints=tuple(caps))
+        caps = list(info.virtual_joints)
+        caps[29] = joint_with_limits(caps[29], q_min=-.5, q_max=.5)
+        info = replace(info, virtual_joints=tuple(caps))
         positions = [0.] * 31
         positions[29] = .501
-        state = SimpleNamespace(attitude_valid=True, q=positions, dq=(0.,)*31,
-                                error_code=(0,)*31)
+        state = SimpleNamespace(hip_attitude_valid=True, virtual_q=positions, virtual_dq=(0.,)*31,
+                                motor_error_code=(0,)*31, virtual_joint_valid_mask=(1<<31)-1)
         with self.assertRaises(RuntimeError):
             body._validate_body_state(state, body_info=info, require_stationary=False)
         body._validate_body_state(state, body_info=info, require_stationary=False,
@@ -225,8 +226,8 @@ class ZeroPoseTest(unittest.TestCase):
 
     def test_invalid_tolerance_and_invalid_measured_values_are_rejected(self):
         info = body_info()
-        state = SimpleNamespace(attitude_valid=True, q=(0.,)*31, dq=(0.,)*31,
-                                error_code=(0,)*31)
+        state = SimpleNamespace(hip_attitude_valid=True, virtual_q=(0.,)*31, virtual_dq=(0.,)*31,
+                                motor_error_code=(0,)*31, virtual_joint_valid_mask=(1<<31)-1)
         plan = FixedStandPose(info)
         for tolerance in (-.01, float('nan'), float('inf')):
             with self.subTest(tolerance=tolerance):
@@ -239,7 +240,7 @@ class ZeroPoseTest(unittest.TestCase):
             with self.subTest(measured=invalid):
                 positions = [0.] * 31
                 positions[29] = invalid
-                state.q = positions
+                state.virtual_q = positions
                 with self.assertRaises(RuntimeError):
                     body._validate_body_state(state, body_info=info, require_stationary=False,
                                               position_limit_tolerance_rad=math.radians(3))

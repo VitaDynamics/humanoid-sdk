@@ -2,6 +2,8 @@ import math as _math
 from dataclasses import dataclass
 from enum import Enum
 
+from lowlevel.JointSpace import JointSpace
+
 
 def _positive_timeout(value, message="timeout must be a finite positive number"):
     if (isinstance(value, bool) or not isinstance(value, (int, float))
@@ -14,9 +16,10 @@ def _ceil_ms(value):
     return _math.ceil(value * 1000)
 
 
-PROTOCOL_VERSION = 4
-CONTROL_REQUEST_VERSION = 4
+PROTOCOL_VERSION = 5
+CONTROL_REQUEST_VERSION = PROTOCOL_VERSION
 CONTROL_ERROR_LAYOUT_MISMATCH = 1010
+CONTROL_ERROR_UNSUPPORTED_JOINT_SPACE = 1011
 
 
 class ControlOperation(str, Enum):
@@ -33,7 +36,6 @@ class ExternalPhase(str, Enum):
     RUNNING = "RUNNING"
     TIMEOUT_HOLD = "TIMEOUT_HOLD"
     CANCELLED = "CANCELLED"
-    EXPIRED = "EXPIRED"  # Legacy wire value; retained for decoding older servers.
     EMERGENCY = "EMERGENCY"
 
 
@@ -84,6 +86,7 @@ class ControlRequest:
     protocol_version: int = CONTROL_REQUEST_VERSION
     runtime_id: int = 0
     layout_fingerprint: int = 0
+    joint_space: int = JointSpace.VIRTUAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +100,7 @@ class ControlAck:
     protocol_version: int = PROTOCOL_VERSION
     runtime_id: int = 0
     client_id: int = 0
+    joint_space: int = JointSpace.VIRTUAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,3 +121,4 @@ class ControlStatus:
     stamp_monotonic_ns: int = 0
     protocol_version: int = PROTOCOL_VERSION
     runtime_id: int = 0
+    active_joint_space: int = JointSpace.UNKNOWN

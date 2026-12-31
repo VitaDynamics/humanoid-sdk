@@ -1,38 +1,34 @@
 #include "body_state_decoder.h"
 #include "../../trace/native/codec_bridge.h"
 namespace lt = locomotion_trace;
-#include "native_body_pull.h"
-
 #include <pybind11/numpy.h>
 
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <stdexcept>
 #include <vector>
 
 #include "body_cmd_vendor/message/schemas/topic/lowlevel/body_state_generated.h"
+#include "native_body_pull.h"
 
 namespace py = pybind11;
 namespace {
 
-struct Imu {
-  uint8_t location, status;
-  uint64_t sampled, acquired, ingested, assembled;
-  std::optional<lowlevel::BodyImuState> state;
-};
+constexpr uint32_t kBodyStateVersion = 4;
+constexpr size_t kMaxImus = 8;
+constexpr size_t kImuValues = 17;
+constexpr size_t kImuStamps = 4;
 
 struct State {
-  uint32_t protocol, roster;
-  uint64_t id, real, pub, consumed, session, sequence, output;
-  bool attitude, key_valid;
-  uint64_t control;
-  uint8_t source_type;
-  uint64_t runtime_id;
-  std::vector<lowlevel::BodyJointState> joints;
-  std::vector<Imu> imus;
+  uint64_t id, real, pub, consumed, session, sequence, output, runtime_id;
+  uint64_t hw_base, virtual_mask, input_id, input_ts;
+  uint16_t policy;
+  int32_t stage_dt;
+  uint32_t infer_duration;
+  std::vector<lowlevel::MotorJointState> motors;
+  std::vector<lowlevel::VirtualJointState> virtual_joints;
+  std::vector<lowlevel::BodyImuState> imus;
 };
-
 template <uint16_t N>
 py::tuple Floats(const flatbuffers::Array<float, N> *values) {
   py::tuple result(N);
@@ -40,7 +36,25 @@ py::tuple Floats(const flatbuffers::Array<float, N> *values) {
   return result;
 }
 
-State ReadState(const uint8_t *data, size_t size, size_t offset) {
+template <class T>
+void CheckVector(const flatbuffers::Vector<const T*>* input, size_t maximum,
+                 bool required = true) {
+  if (required && (!input || !input->size()))
+    throw std::invalid_argument("BodyState requires motor and virtual joint vectors");
+  if (input && input->size() > maximum)
+    throw std::invalid_argument("BodyState vector count outside supported range");
+}
+
+template <class T>
+void CopyVector(const flatbuffers::Vector<const T*>* input,
+                std::vector<T>& output) {
+  if (!input) return;
+  output.reserve(input->size());
+  for (const auto* item : *input) output.push_back(*item);
+}
+
+const lowlevel::BodyState* VerifyState(const uint8_t* data, size_t size,
+                                       size_t offset) {
   if (offset == 0) {
     if (size < sizeof(flatbuffers::uoffset_t))
       throw std::invalid_argument("invalid BodyState root offset");
@@ -48,7 +62,6 @@ State ReadState(const uint8_t *data, size_t size, size_t offset) {
     if (offset == 0)
       throw std::invalid_argument("invalid BodyState root offset");
   }
-  State result;
   // A generated Python view can refer to an embedded table. Verify that
   // exact table offset rather than assuming the root starts at byte zero.
   if (size >= FLATBUFFERS_MAX_BUFFER_SIZE || offset > size ||
@@ -60,42 +73,38 @@ State ReadState(const uint8_t *data, size_t size, size_t offset) {
       reinterpret_cast<const lowlevel::BodyState *>(data + offset);
   if (!verifier.VerifyTable(view))
     throw std::invalid_argument("invalid BodyState FlatBuffer");
-  if (view->protocol_version() != 3)
+  if (view->protocol_version() != kBodyStateVersion)
     throw std::invalid_argument(
-        "incompatible BodyState protocol_version; expected BodyState 3");
-  result.protocol = view->protocol_version();
-  result.roster = view->roster_version();
+        "incompatible BodyState protocol_version; expected BodyState 4");
+  if (!view->runtime_id())
+    throw std::invalid_argument("BodyState requires nonzero runtime_id");
+  CheckVector(view->motor_joints(), lt::kMaxBodyJoints);
+  CheckVector(view->virtual_joints(), lt::kMaxBodyJoints);
+  CheckVector(view->imu_states(), kMaxImus, false);
+  return view;
+}
+
+State ReadState(const uint8_t* data, size_t size, size_t offset) {
+  const auto* view = VerifyState(data, size, offset);
+  State result;
   result.id = view->state_id();
   result.real = view->ts_state_real_us();
   result.pub = view->ts_state_pub_us();
   result.consumed = view->ts_consumed_us();
-  result.attitude = view->attitude_valid();
   result.session = view->applied_session_id();
   result.sequence = view->applied_sequence();
   result.output = view->ts_first_output_us();
-  result.control = view->ts_control_us();
-  result.key_valid = view->applied_key_valid();
-  result.source_type = view->association_source_type();
   result.runtime_id = view->runtime_id();
-  const auto *joints = view->joints();
-  if (!joints || joints->size() != 31)
-    throw std::invalid_argument("body vector requires exactly 31 joint slots");
-  result.joints.reserve(31);
-  for (const auto *joint : *joints) result.joints.push_back(*joint);
-  if (const auto *imus = view->imu_states()) {
-    result.imus.reserve(imus->size());
-    for (const auto *sample : *imus) {
-      Imu imu{static_cast<uint8_t>(sample->location()),
-              static_cast<uint8_t>(sample->status()),
-              sample->ts_sampled_us(),
-              sample->ts_acquired_hw_us(),
-              sample->ts_ingested_us(),
-              sample->ts_assembled_us(),
-              std::nullopt};
-      if (sample->state()) imu.state = *sample->state();
-      result.imus.push_back(imu);
-    }
-  }
+  result.hw_base = view->ts_hw_base_us();
+  result.virtual_mask = view->virtual_joint_valid_mask();
+  result.policy = view->applied_policy_id();
+  result.input_id = view->applied_input_state_id();
+  result.input_ts = view->applied_input_state_ts_us();
+  result.stage_dt = view->applied_policy_stage_dt_us();
+  result.infer_duration = view->applied_infer_duration_us();
+  CopyVector(view->motor_joints(), result.motors);
+  CopyVector(view->virtual_joints(), result.virtual_joints);
+  CopyVector(view->imu_states(), result.imus);
   return result;
 }
 
@@ -111,16 +120,29 @@ State ReadOwnedState(const py::buffer &input, size_t offset) {
   return ReadState(data, size, offset);
 }
 
-py::object RuntimeId(const State &state) {
-  if (!state.runtime_id)
-    throw std::invalid_argument(
-        "BodyState requires nonzero runtime_id");
-  return py::int_(state.runtime_id);
+py::dict Scalars(const State& v) {
+  py::dict out;
+  out["state_id"] = v.id;
+  out["protocol_version"] = kBodyStateVersion;
+  out["ts_state_real_us"] = v.real;
+  out["ts_state_pub_us"] = v.pub;
+  out["ts_consumed_us"] = v.consumed;
+  out["applied_session_id"] = v.session;
+  out["applied_sequence"] = v.sequence;
+  out["ts_first_output_us"] = v.output;
+  out["runtime_id"] = v.runtime_id;
+  out["ts_hw_base_us"] = v.hw_base;
+  out["applied_policy_id"] = v.policy;
+  out["virtual_joint_valid_mask"] = v.virtual_mask;
+  out["applied_input_state_id"] = v.input_id;
+  out["applied_input_state_ts_us"] = v.input_ts;
+  out["applied_policy_stage_dt_us"] = v.stage_dt;
+  out["applied_infer_duration_us"] = v.infer_duration;
+  return out;
 }
 
-lt::Reference Capture(const State &v, lt::Sink *sink) {
-  if (!sink || !v.runtime_id)
-    return {};
+lt::Reference Capture(const State& v, lt::Sink* sink) {
+  if (!sink) return {};
   lt::Record r{};
   r.kind = 5;
   r.stream = 1;
@@ -128,66 +150,77 @@ lt::Reference Capture(const State &v, lt::Sink *sink) {
   r.ids[8] = v.session;
   r.ids[9] = v.sequence;
   r.ids[10] = v.id;
-  lt::Integer(r, 31);
-  lt::Integer(r, v.key_valid);
-  lt::Integer(r, v.source_type);
-  for (const auto &j : v.joints)
-    lt::Value(r, j.q());
-  for (const auto &j : v.joints)
-    lt::Value(r, j.dq());
-  for (const auto &j : v.joints)
-    lt::Value(r, j.tau_est());
-  for (const auto &j : v.joints)
-    lt::Value(r, static_cast<uint32_t>(j.error_code()));
-  for (auto time : {v.real, v.pub, v.consumed, v.control, v.output, uint64_t(0),
-                    uint64_t(0), uint64_t(0)})
+  for (auto value : {uint64_t(v.motors.size()), uint64_t(v.virtual_joints.size()),
+                     uint64_t(v.policy), v.input_id, uint64_t(uint32_t(v.stage_dt)),
+                     uint64_t(v.infer_duration), v.virtual_mask})
+    lt::Integer(r, value);
+  for (auto field : {&lowlevel::MotorJointState::q, &lowlevel::MotorJointState::dq,
+                     &lowlevel::MotorJointState::tau_est})
+    for (const auto& joint : v.motors) lt::Value(r, (joint.*field)());
+  for (const auto& joint : v.motors) lt::Value(r, static_cast<uint32_t>(joint.error_code()));
+  for (auto field : {&lowlevel::VirtualJointState::q, &lowlevel::VirtualJointState::dq,
+                     &lowlevel::VirtualJointState::tau_est})
+    for (const auto& joint : v.virtual_joints) lt::Value(r, (joint.*field)());
+  for (auto time : {v.real, v.pub, v.consumed, v.hw_base, v.output, uint64_t(0),
+                    uint64_t(0), uint64_t(0), v.input_ts})
     lt::Time(r, time);
-  for (const auto &j : v.joints)
-    for (auto t :
-         {j.ts_acquired_hw_us(), j.ts_ingested_us(), j.ts_assembled_us()})
-      lt::Time(r, t);
+  for (const auto& j : v.motors) {
+    lt::Time(r, lt::BodyTimestamp(v.hw_base, j.dt_acquired_hw_us()));
+    lt::Time(r, lt::BodyTimestamp(v.real, j.dt_ingested_us()));
+    lt::Time(r, lt::BodyTimestamp(v.real, j.dt_assembled_us()));
+  }
   return sink->decoded(sink->owner, r, lt::BodyDecode, 0);
 }
 
-py::object Decode(State result, const py::object &state_type,
-                  const py::object &joint_type, const py::object &imu_type,
-                  const py::object &sample_type, lt::Sink *sink) {
-  const auto reference = Capture(result, sink);
-  py::tuple joints(result.joints.size());
-  for (size_t i = 0; i < result.joints.size(); ++i) {
-    const auto &j = result.joints[i];
-    joints[i] = joint_type(j.ts_acquired_hw_us(), j.ts_ingested_us(),
-                           j.ts_assembled_us(), j.q(), j.dq(), j.tau_est(),
-                           static_cast<uint32_t>(j.error_code()));
+py::object Decode(const State& v, const py::module_& types, lt::Sink* sink) {
+  const auto reference = Capture(v, sink);
+  const auto motor_type = types.attr("MotorJointState");
+  py::tuple motors(v.motors.size());
+  for (size_t i = 0; i < v.motors.size(); ++i) {
+    const auto& j = v.motors[i];
+    motors[i] = motor_type(j.dt_acquired_hw_us(), j.dt_ingested_us(), j.dt_assembled_us(),
+                           j.q(), j.dq(), j.tau_est(), static_cast<uint32_t>(j.error_code()),
+                           j.temperature_deg_c(), j.mos_temperature_deg_c(), j.voltage_10mv(),
+                           static_cast<uint8_t>(j.sample_status()));
   }
-  py::tuple imus(result.imus.size());
-  for (size_t i = 0; i < result.imus.size(); ++i) {
-    const auto &imu = result.imus[i];
-    py::object state = py::none();
-    if (imu.state) {
-      state = imu_type(
-          Floats(imu.state->quaternion()), Floats(imu.state->gyroscope()),
-          Floats(imu.state->accelerometer()), Floats(imu.state->rpy()));
-    }
-    imus[i] = sample_type(imu.location, state, imu.status, imu.sampled,
-                          imu.acquired, imu.ingested, imu.assembled);
+  const auto virtual_type = types.attr("VirtualJointState");
+  py::tuple virtual_joints(v.virtual_joints.size());
+  for (size_t i = 0; i < v.virtual_joints.size(); ++i) {
+    const auto& j = v.virtual_joints[i];
+    virtual_joints[i] = virtual_type(j.q(), j.dq(), j.tau_est());
   }
-  py::object dto =
-      state_type(result.id, joints, result.protocol, result.roster, result.real,
-                 result.pub, result.consumed, result.attitude, imus,
-                 result.session, result.sequence, result.output,
-                 RuntimeId(result), result.control,
-                 result.key_valid, result.source_type);
+  const auto imu_type = types.attr("BodyImuState");
+  py::tuple imus(v.imus.size());
+  for (size_t i = 0; i < v.imus.size(); ++i) {
+    const auto& imu = v.imus[i];
+    imus[i] = imu_type(imu.ts_sampled_us(), imu.ts_acquired_hw_us(), imu.ts_ingested_us(),
+                       imu.ts_assembled_us(), Floats(imu.quaternion()), Floats(imu.gyroscope()),
+                       Floats(imu.accelerometer()), Floats(imu.rpy()), Floats(imu.high_g_accelerometer()),
+                       imu.temperature_deg_c(), static_cast<uint8_t>(imu.location()),
+                       static_cast<uint8_t>(imu.status()), static_cast<uint8_t>(imu.high_g_status()));
+  }
+  auto fields = Scalars(v);
+  fields["motor_joints"] = motors;
+  fields["virtual_joints"] = virtual_joints;
+  fields["imu_states"] = imus;
+  auto dto = types.attr("BodyState")(**fields);
   lt::Attach(dto, reference);
   return dto;
 }
 
+struct JointArrays {
+  std::vector<float> q, dq, tau;
+};
+
 struct Arrays {
-  State state;
-  std::vector<float> q, dq, tau, imu;
-  std::vector<uint64_t> joint_stamps, imu_stamps;
+  JointArrays motor, virtual_joint;
+  std::vector<float> imu;
+  std::vector<uint64_t> imu_stamps;
   std::vector<uint32_t> errors;
-  std::vector<uint8_t> locations, status, present;
+  std::vector<int32_t> dt_acquired, dt_ingested, dt_assembled;
+  std::vector<int16_t> temperature, mos_temperature;
+  std::vector<uint16_t> voltage;
+  std::vector<uint8_t> motor_status, locations, status, high_g_status;
 };
 
 template <class T>
@@ -208,80 +241,74 @@ py::array View(std::vector<T> &data, py::ssize_t columns,
   return result;
 }
 
-py::dict DecodeArrays(State state, lt::Sink *sink) {
-  const auto reference = Capture(state, sink);
+template <class T>
+void AppendJoints(const std::vector<T>& source, JointArrays& target) {
+  target.q.reserve(source.size());
+  target.dq.reserve(source.size());
+  target.tau.reserve(source.size());
+  for (const auto& j : source) {
+    target.q.push_back(j.q());
+    target.dq.push_back(j.dq());
+    target.tau.push_back(j.tau_est());
+  }
+}
+
+void AppendImu(const lowlevel::BodyImuState& i, Arrays& arrays) {
+  arrays.locations.push_back(i.location());
+  arrays.status.push_back(i.status());
+  arrays.high_g_status.push_back(i.high_g_status());
+  arrays.imu_stamps.insert(arrays.imu_stamps.end(),
+                          {i.ts_sampled_us(), i.ts_acquired_hw_us(),
+                           i.ts_ingested_us(), i.ts_assembled_us()});
+  for (uint16_t j = 0; j < 4; ++j) arrays.imu.push_back(i.quaternion()->Get(j));
+  for (auto* values : {i.gyroscope(), i.accelerometer(), i.rpy(), i.high_g_accelerometer()})
+    for (uint16_t j = 0; j < 3; ++j) arrays.imu.push_back(values->Get(j));
+  arrays.imu.push_back(i.temperature_deg_c());
+}
+
+py::dict DecodeArrays(const State& v, lt::Sink* sink) {
+  const auto reference = Capture(v, sink);
   auto arrays = std::make_unique<Arrays>();
-  arrays->state = std::move(state);
-  const auto joint_count = arrays->state.joints.size();
-  arrays->q.reserve(joint_count);
-  arrays->dq.reserve(joint_count);
-  arrays->tau.reserve(joint_count);
-  arrays->errors.reserve(joint_count);
-  arrays->joint_stamps.reserve(joint_count * 3);
-  const auto imu_count = arrays->state.imus.size();
-  arrays->imu.reserve(imu_count * 13);
-  arrays->imu_stamps.reserve(imu_count * 4);
-  arrays->locations.reserve(imu_count);
-  arrays->status.reserve(imu_count);
-  arrays->present.reserve(imu_count);
-  for (const auto &j : arrays->state.joints) {
-    arrays->q.push_back(j.q());
-    arrays->dq.push_back(j.dq());
-    arrays->tau.push_back(j.tau_est());
-    arrays->joint_stamps.insert(
-        arrays->joint_stamps.end(),
-        {j.ts_acquired_hw_us(), j.ts_ingested_us(), j.ts_assembled_us()});
+  AppendJoints(v.motors, arrays->motor);
+  AppendJoints(v.virtual_joints, arrays->virtual_joint);
+  for (const auto& j : v.motors) {
     arrays->errors.push_back(static_cast<uint32_t>(j.error_code()));
+    arrays->dt_acquired.push_back(j.dt_acquired_hw_us());
+    arrays->dt_ingested.push_back(j.dt_ingested_us());
+    arrays->dt_assembled.push_back(j.dt_assembled_us());
+    arrays->temperature.push_back(j.temperature_deg_c());
+    arrays->mos_temperature.push_back(j.mos_temperature_deg_c());
+    arrays->voltage.push_back(j.voltage_10mv());
+    arrays->motor_status.push_back(j.sample_status());
   }
-  for (const auto &i : arrays->state.imus) {
-    arrays->locations.push_back(i.location);
-    arrays->status.push_back(i.status);
-    arrays->present.push_back(i.state.has_value());
-    arrays->imu_stamps.insert(arrays->imu_stamps.end(),
-                              {i.sampled, i.acquired, i.ingested, i.assembled});
-    if (i.state) {
-      for (uint16_t j = 0; j < 4; ++j)
-        arrays->imu.push_back(i.state->quaternion()->Get(j));
-      for (auto *values :
-           {i.state->gyroscope(), i.state->accelerometer(), i.state->rpy()})
-        for (uint16_t j = 0; j < 3; ++j) arrays->imu.push_back(values->Get(j));
-    } else {
-      arrays->imu.insert(arrays->imu.end(), 13, 0.0f);
-    }
-  }
-  // All memory is independently owned; NumPy wrappers hold the capsule, not
-  // a transport cache or the borrowed input.
-  auto *a = arrays.get();
-  py::capsule owner(a, [](void *p) { delete static_cast<Arrays *>(p); });
+  arrays->imu.reserve(v.imus.size() * kImuValues);
+  arrays->imu_stamps.reserve(v.imus.size() * kImuStamps);
+  for (const auto& i : v.imus) AppendImu(i, *arrays);
+  // NumPy wrappers own these columns independently of the source receive slot.
+  auto* a = arrays.get();
+  py::capsule owner(a, [](void* p) { delete static_cast<Arrays*>(p); });
   arrays.release();
-  const auto &v = a->state;
-  py::dict out;
-  out["q"] = View(a->q, 1, owner);
-  out["dq"] = View(a->dq, 1, owner);
-  out["tau_est"] = View(a->tau, 1, owner);
-  out["joint_stamps_us"] = View(a->joint_stamps, 3, owner);
-  out["error_code"] = View(a->errors, 1, owner);
-  out["imu_values"] = View(a->imu, 13, owner);
-  out["imu_stamps_us"] = View(a->imu_stamps, 4, owner);
+  py::dict out = Scalars(v);
+  out["motor_q"] = View(a->motor.q, 1, owner);
+  out["motor_dq"] = View(a->motor.dq, 1, owner);
+  out["motor_tau_est"] = View(a->motor.tau, 1, owner);
+  out["virtual_q"] = View(a->virtual_joint.q, 1, owner);
+  out["virtual_dq"] = View(a->virtual_joint.dq, 1, owner);
+  out["virtual_tau_est"] = View(a->virtual_joint.tau, 1, owner);
+  out["motor_error_code"] = View(a->errors, 1, owner);
+  out["motor_dt_acquired_hw_us"] = View(a->dt_acquired, 1, owner);
+  out["motor_dt_ingested_us"] = View(a->dt_ingested, 1, owner);
+  out["motor_dt_assembled_us"] = View(a->dt_assembled, 1, owner);
+  out["motor_temperature_deg_c"] = View(a->temperature, 1, owner);
+  out["motor_mos_temperature_deg_c"] = View(a->mos_temperature, 1, owner);
+  out["motor_voltage_10mv"] = View(a->voltage, 1, owner);
+  out["motor_sample_status"] = View(a->motor_status, 1, owner);
+  out["imu_values"] = View(a->imu, kImuValues, owner);
+  out["imu_stamps_us"] = View(a->imu_stamps, kImuStamps, owner);
   out["imu_location"] = View(a->locations, 1, owner);
   out["imu_status"] = View(a->status, 1, owner);
-  out["imu_state_present"] = View(a->present, 1, owner);
-  out["state_id"] = v.id;
-  out["protocol_version"] = v.protocol;
-  out["roster_version"] = v.roster;
-  out["ts_state_real_us"] = v.real;
-  out["ts_state_pub_us"] = v.pub;
-  out["ts_consumed_us"] = v.consumed;
-  out["attitude_valid"] = v.attitude;
-  out["applied_session_id"] = v.session;
-  out["applied_sequence"] = v.sequence;
-  out["ts_first_output_us"] = v.output;
-  out["runtime_id"] = RuntimeId(v);
-  out["ts_control_us"] = v.control;
-  out["applied_key_valid"] = v.key_valid;
-  out["association_source_type"] = v.source_type;
-  if (reference.event)
-    out["_trace_ref"] = lt::ReferenceObject(reference);
+  out["imu_high_g_status"] = View(a->high_g_status, 1, owner);
+  if (reference.event) out["_trace_ref"] = lt::ReferenceObject(reference);
   return out;
 }
 }  // namespace
@@ -313,26 +340,28 @@ void BindBodyState(py::module_ &module) {
       },
       py::arg("payload"), py::arg("table_offset") = 0,
       py::arg("trace_sink") = py::none());
+  module.def("read_state_runtime_id", [](py::bytes input) {
+    const auto* data =
+        reinterpret_cast<const uint8_t*>(PyBytes_AS_STRING(input.ptr()));
+    const auto size = static_cast<size_t>(PyBytes_GET_SIZE(input.ptr()));
+    return VerifyState(data, size, 0)->runtime_id();
+  });
   module.attr("BODY_STATE_SCHEMA_SHA256") = BODY_STATE_SCHEMA_SHA256;
-  module.attr("BODY_STATE_PROTOCOL_VERSION") = 3;
+  module.attr("BODY_STATE_PROTOCOL_VERSION") = kBodyStateVersion;
   module.def(
       "decode_state",
-      [state = types.attr("BodyState"), joint = types.attr("BodyJointState"),
-       imu = types.attr("BodyImuState"), sample = types.attr("BodyImuSample")](
+      [types](
           py::buffer input, size_t offset, py::object sink) {
-        return Decode(ReadOwnedState(input, offset), state, joint, imu, sample,
-                      lt::GetSink(sink));
+        return Decode(ReadOwnedState(input, offset), types, lt::GetSink(sink));
       },
       py::arg("payload"), py::arg("table_offset") = 0,
       py::arg("trace_sink") = py::none());
   module.def(
       "decode_state",
-      [state = types.attr("BodyState"), joint = types.attr("BodyJointState"),
-       imu = types.attr("BodyImuState"), sample = types.attr("BodyImuSample")](
+      [types](
           const body_pull::Sample &input, size_t offset, py::object sink) {
         const auto [data, size] = input.Bytes();
-        return Decode(ReadState(data, size, offset), state, joint, imu, sample,
-                      lt::GetSink(sink));
+        return Decode(ReadState(data, size, offset), types, lt::GetSink(sink));
       },
       py::arg("payload"), py::arg("table_offset") = 0,
       py::arg("trace_sink") = py::none());

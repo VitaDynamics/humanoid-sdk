@@ -7,30 +7,26 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from ._body_codec import create_body_cmd, decode_body_state, decode_robot_info_response
-from .body_types import (
-    BODY_CMD_PROTOCOL_VERSION,
-    BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION,
-    BodyCmd,
-    BodyCmdAction,
-    GetRobotInfoResponse,
-)
+from ._body_codec import decode_body_state, decode_robot_info_response
+from .body_types import BodyCmd, GetRobotInfoResponse
 from .types import (
     ControlAck,
     ControlOperation,
     ControlRequest,
     ControlStatus,
     ExternalPhase,
+    JointSpace,
+    PROTOCOL_VERSION,
     _ceil_ms,
 )
 
 
-BODY_STATE_TOPIC = "/sdk/foot_humanoid/body_state"
-BODY_CMD_TOPIC = "/sdk/foot_humanoid/body_cmd"
-GET_ROBOT_INFO_SERVICE = "/sdk/foot_humanoid/get_robot_info"
-CONTROL_REQUEST_TOPIC = "/sdk/foot_humanoid/control/request"
-CONTROL_ACK_TOPIC = "/sdk/foot_humanoid/control/ack"
-CONTROL_STATUS_TOPIC = "/sdk/foot_humanoid/control/status"
+BODY_STATE_TOPIC = "/body_state"
+BODY_CMD_TOPIC = "/body_cmd"
+GET_ROBOT_INFO_SERVICE = "/get_robot_info"
+CONTROL_REQUEST_TOPIC = "/control/request"
+CONTROL_ACK_TOPIC = "/control/ack"
+CONTROL_STATUS_TOPIC = "/control/status"
 
 
 def _close_info_client(clients):
@@ -96,7 +92,6 @@ class Transport(Protocol):
 class _AortaBindings:
     aorta: Any
     control_request_module: Any
-    body_cmd_module: Any
     control_request_schema_meta: Any
     body_cmd_schema_meta: Any
     body_state_decoder: Callable[[bytes], Any]
@@ -299,44 +294,10 @@ def _load_aorta_bindings() -> _AortaBindings:
     control_ack = importlib.import_module("locomotion_sdk.ControlAck")
     control_status = importlib.import_module("locomotion_sdk.ControlStatus")
     body_state = importlib.import_module("lowlevel.BodyState")
-    body_cmd = importlib.import_module("lowlevel.BodyCmd")
-    body_info = importlib.import_module("lowlevel.BodyInfo")
     info_response = importlib.import_module("aorta.services.humanoid_locomotion.GetRobotInfoResponse")
-    # Reject the retired binding surface before opening a node. This only
-    # checks the APIs used below; same-source BFBS and native ABI gates remain.
-    required = (
-        (control_request, 'ControlRequest', ('GetRootAs', 'RuntimeId', 'LayoutFingerprint')),
-        (control_ack, 'ControlAck', ('GetRootAs', 'RuntimeId', 'ClientId', 'ControlId')),
-        (control_status, 'ControlStatus', ('GetRootAs', 'RuntimeId', 'ClientId', 'ControlId', 'Generation')),
-        (body_state, 'BodyState', ('GetRootAs', 'RuntimeId', 'Joints')),
-        (body_cmd, 'BodyCmd', ('GetRootAs', 'RuntimeId', 'ControlId', 'Joints')),
-        (body_info, 'BodyInfo', ('LayoutFingerprint',)),
-        (info_response, 'GetRobotInfoResponse', ('GetRootAs', 'RuntimeId', 'Info')),
-    )
-    for module, root, methods in required:
-        view = getattr(module, root, None)
-        for method in methods:
-            if not callable(getattr(view, method, None)):
-                raise AortaBindingsUnavailableError('missing generated binding: ' + root + '.' + method)
-    for module, name in ((control_request, 'ControlRequestAddRuntimeId'),
-                         (control_request, 'ControlRequestAddLayoutFingerprint'),
-                         (body_cmd, 'BodyCmdAddRuntimeId'),
-                         (body_cmd, 'BodyCmdAddControlId')):
-        if not callable(getattr(module, name, None)):
-            raise AortaBindingsUnavailableError('missing generated binding: ' + name)
-    for module, root, name in (
-            (body_cmd, 'BodyCmd', 'DescriptorRef'),
-            (body_state, 'BodyState', 'DescriptorRef'),
-            (info_response, 'GetRobotInfoResponse', 'DescriptorRef'),
-            (control_request, 'ControlRequest', 'RequestedLeaseMs'),
-            (control_ack, 'ControlAck', 'LeaseDeadlineMonotonicNs'),
-            (control_status, 'ControlStatus', 'LeaseDeadlineMonotonicNs')):
-        if hasattr(getattr(module, root), name):
-            raise AortaBindingsUnavailableError('retired generated binding: ' + root + '.' + name)
     return _AortaBindings(
         aorta=aorta,
         control_request_module=control_request,
-        body_cmd_module=body_cmd,
         control_request_schema_meta=importlib.import_module(
             "control_request_schema_meta"
         ),
@@ -366,6 +327,9 @@ def _fill_control_request(
         raise ValueError('COMMIT requires a nonzero control_id')
     if not request.runtime_id:
         raise ValueError('runtime_id must be nonzero')
+    if request.operation == ControlOperation.PREPARE and request.joint_space not in (
+            JointSpace.VIRTUAL, JointSpace.MOTOR):
+        raise ValueError('PREPARE requires a known joint space')
     module = bindings.control_request_module
     request_id = builder.CreateString(request.request_id)
     action_name = builder.CreateString(request.action_name)
@@ -379,46 +343,8 @@ def _fill_control_request(
     module.ControlRequestAddControlId(builder, request.control_id)
     module.ControlRequestAddRuntimeId(builder, request.runtime_id)
     module.ControlRequestAddLayoutFingerprint(builder, request.layout_fingerprint)
+    module.ControlRequestAddJointSpace(builder, request.joint_space)
     return module.ControlRequestEnd(builder)
-
-
-def _fill_body_cmd(
-    bindings: _AortaBindings, command: BodyCmd, builder: Any, header: int,
-) -> int:
-    module = bindings.body_cmd_module
-    if (type(command.protocol_version) is not int
-            or command.protocol_version not in (
-                BODY_CMD_PROTOCOL_VERSION, BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION)
-            or (command.protocol_version == BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION
-                and command.action != BodyCmdAction.EXTERNAL)
-            or type(command.runtime_id) is not int
-            or not 0 < command.runtime_id < 2**64
-            or type(command.control_id) is not int or not 0 < command.control_id < 2**64):
-        raise ValueError('BodyCmd requires version 3 or EXTERNAL version 4 and nonzero runtime/control IDs')
-    joints = create_body_cmd(builder, command.joints)
-    previous = builder.forceDefaults
-    try:
-        module.BodyCmdStart(builder)
-        module.BodyCmdAddAortaHeader(builder, header)
-        module.BodyCmdAddJoints(builder, joints)
-        builder.ForceDefaults(True)
-        for name in ("protocol_version", "session_id", "sequence", "input_state_id",
-                     "input_state_ts_real_us", "ts_client_created_us", "ts_client_send_us"):
-            getter = ''.join(part.capitalize() for part in name.split('_'))
-            getattr(module, 'BodyCmdAdd' + getter)(builder, getattr(command, name))
-        module.BodyCmdAddAction(builder, command.action)
-        from lowlevel.RootQuatWxyz import CreateRootQuatWxyz
-        quat = command.root_quat
-        if quat is None:
-            if command.action == 14:
-                raise ValueError('tracking BodyCmd requires root_quat')
-            quat = (1.0, 0.0, 0.0, 0.0)  # ignored by EXTERNAL; valid fixed struct
-        module.BodyCmdAddRootQuat(builder, CreateRootQuatWxyz(builder, *quat))
-        module.BodyCmdAddRuntimeId(builder, command.runtime_id)
-        module.BodyCmdAddControlId(builder, command.control_id)
-        return module.BodyCmdEnd(builder)
-    finally:
-        builder.ForceDefaults(previous)
 
 
 def _fill_robot_info_request(module: Any, builder: Any, header: int) -> int:
@@ -428,6 +354,8 @@ def _fill_robot_info_request(module: Any, builder: Any, header: int) -> int:
 
 
 def _decode_control_ack(view: Any) -> ControlAck:
+    if view.ProtocolVersion() != PROTOCOL_VERSION:
+        raise ValueError('incompatible ControlAck protocol_version; expected 5')
     return ControlAck(
         request_id=_decode_text(view.RequestId()),
         operation=_decode_operation(view.Operation()),
@@ -438,10 +366,13 @@ def _decode_control_ack(view: Any) -> ControlAck:
         protocol_version=int(view.ProtocolVersion()),
         runtime_id=int(view.RuntimeId()),
         client_id=int(view.ClientId()),
+        joint_space=int(view.JointSpace()),
     )
 
 
 def _decode_control_status(view: Any) -> ControlStatus:
+    if view.ProtocolVersion() != PROTOCOL_VERSION:
+        raise ValueError('incompatible ControlStatus protocol_version; expected 5')
     return ControlStatus(
         status_seq=int(view.StatusSeq()),
         current_action=_decode_text(view.CurrentAction()),
@@ -459,6 +390,7 @@ def _decode_control_status(view: Any) -> ControlStatus:
         stamp_monotonic_ns=int(view.StampMonotonicNs()),
         protocol_version=int(view.ProtocolVersion()),
         runtime_id=int(view.RuntimeId()),
+        active_joint_space=int(view.ActiveJointSpace()),
     )
 
 
@@ -491,7 +423,6 @@ def _decode_phase(value: int) -> ExternalPhase:
         ExternalPhase.RUNNING,
         ExternalPhase.TIMEOUT_HOLD,
         ExternalPhase.CANCELLED,
-        ExternalPhase.EXPIRED,
         ExternalPhase.EMERGENCY,
     )
     try:

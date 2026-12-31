@@ -6,29 +6,41 @@
 #include <vector>
 #include "aorta_abi.h"
 #include "get_robot_info_generated.h"
+#include "../../tools/production_topic_mock/protocol.h"
 
 namespace {
 std::atomic<uint64_t> requests{0}, errors{0};
 std::vector<uint8_t> MakeInfo(uint64_t runtime) {
   // Synthetic benchmark topology/capabilities, never reported as robot readback.
   lowlevel::RobotInfoT info;
-  info.protocol_version = 2;
+  using namespace production_mock;
+  info.protocol_version = kRobotInfoVersion;
   info.ts_info_us = std::chrono::duration_cast<std::chrono::microseconds>(
       std::chrono::system_clock::now().time_since_epoch()).count();
   info.body = std::make_unique<lowlevel::BodyInfoT>();
-  info.body->slot_count = 31;
-  info.body->roster_version = 1;
-  for (uint16_t j = 0; j < 31; ++j) {
-    const bool present = j != 14;
-    info.body->joint_names.push_back("mock_joint_" + std::to_string(j));
-    info.body->joints.emplace_back(j, lowlevel::BodySlotRole_ACTIVE, !present,
-        present ? 31 : 0, present ? 31 : 0, -3.f, 3.f, -10.f, 10.f,
-        -20.f, 20.f, 0.f, 200.f, 0.f, 10.f);
-    auto identity = std::make_unique<lowlevel::BodyMotorIdentityT>();
-    identity->bus = "mock_can";
-    identity->node_id = j + 1;
-    identity->present = present;
-    info.body->motor_identities.push_back(std::move(identity));
+  info.body->layout_fingerprint = kMockLayoutFingerprint;
+  info.body->supported_joint_spaces = kVirtualSpace;
+  info.body->policies = {"", "EXTERNAL"};
+  for (uint16_t j = 0; j < kSlots; ++j) {
+    const bool present = j != kUninstalledSlot;
+    auto joint = std::make_unique<lowlevel::VirtualJointInfoT>();
+    joint->index = j;
+    joint->name = "mock_joint_" + std::to_string(j);
+    joint->is_mock = !present;
+    const auto fields = present ? kJointFields : 0;
+    const lowlevel::JointLimitsSpec limits(fields, fields, -3.f, 3.f, -10.f, 10.f,
+                                          -20.f, 20.f, 0.f, 200.f, 0.f, 10.f);
+    joint->limits = std::make_unique<lowlevel::JointLimitsSpec>(limits);
+    if (present) {
+      auto motor = std::make_unique<lowlevel::MotorJointInfoT>();
+      motor->index = info.body->motor_joints.size();
+      motor->name = joint->name;
+      motor->bus = "mock_can";
+      motor->node_id = j + 1;
+      motor->limits = std::make_unique<lowlevel::JointLimitsSpec>(limits);
+      info.body->motor_joints.push_back(std::move(motor));
+    }
+    info.body->virtual_joints.push_back(std::move(joint));
   }
   for (int side = 1; side <= 2; ++side) {
     auto entry = std::make_unique<lowlevel::ee::EndEffectorCapabilityT>();

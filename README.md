@@ -1,6 +1,6 @@
 # Humanoid SDK
 
-人形 Python SDK：本体 31 槽控制／状态、统一末端与手指交互，以及按需加载的本地 ONNX 示例。Python 导入名为 `locomotion_aorta`。
+人形 Python SDK：本体电机与虚拟关节控制／状态、统一末端与手指交互，以及按需加载的本地 ONNX 示例。Python 导入名为 `locomotion_aorta`。
 
 - [对外文档首页](https://vitadynamics.feishu.cn/wiki/Mu1hw8wcSiKw3ykDGtAcvgXpnAg)
 - [SDK 手册稳定入口](https://vitadynamics.feishu.cn/wiki/OG6KwVrf8i0fNdk2oGTc3nDKnFh)
@@ -10,34 +10,39 @@
 
 ## 当前版本
 
-本次候选版本为 **1.0.4 RC1**：Python 包版本 `1.0.4rc1`，计划发行标签 `v1.0.4-rc.1`，不等同于 1.0.4 正式版。实际发布状态和下载文件以上方 Releases 页面为准。安装必须有匹配机器人版本的同版本 SDK wheel 和完整 bundle，不能把依赖预发布或源码版本当作已交付安装包。
+本次候选版本为 **2.0.0 RC1**：Python 包版本 `2.0.0rc1`，计划发行标签 `v2.0.0-rc.1`，不等同于 2.0.0 正式版。实际发布状态和下载文件以上方 Releases 页面为准。安装必须有匹配机器人版本的同版本 SDK wheel 和完整 bundle，不能把依赖预发布或源码版本当作已交付安装包。
 
-自 1.0.1 RC3 起包含 SDK #27 的显式 BodyCmd4 电机 A/B 命令及对应 MCAP 解析。
-默认 BodyCmd3 继续表示踝 PR；使用 v4 时须匹配固件的 `motor_theta` 配置。
-已发布的 1.0.1 RC2 安装包保持原有默认 v3 行为。
+2.0.0 RC1 配套正式人形消息包 `vbot-humanoid-msgs==0.2.0` 与正式 Aorta `2026.11.23`（ABI 15），
+包含显示消息绑定、屏幕控制、原始音频录制以及 A 样前视 960×768 原始 NV12 订阅（Aorta SHM 与 S100 本机 `hb_mem` 零拷贝 IPC）例程。
+候选版使用 `/body_state`（BodyState v4）、`/body_cmd`（BodyCmd v6）、
+`/get_robot_info`（RobotInfo v3）与 `/control/*`（Control v5）。
+BodyInfo 分别声明物理电机与虚拟关节顺序，EXTERNAL 入口通过
+`joint_space=JointSpace.VIRTUAL` 或 `JointSpace.MOTOR` 选择已支持的空间。
+A 样可同时具有 30 个物理电机和 31 个虚拟关节。NumPy 反馈通过
+`motor_q` / `motor_dq` 与 `virtual_q` / `virtual_dq` 分别访问两个空间。
+BodyCmd 客户端时间戳为 Unix 微秒。
+末端执行器迁移到 `/end_effector/*`，既有 payload 版本继续适用。
 
-1.0.4 RC1 配套正式人形消息包 `0.1.10`（`vbot-humanoid-msgs==0.1.10`）与正式 Aorta `2026.11.23`（ABI 15），
-包含显示消息绑定、屏幕控制、原始音频录制以及 A 样前视 960×768 原始 NV12 订阅（Aorta SHM 与 S100 本机 `hb_mem` 零拷贝 IPC）例程。既有 1.0.1 RC3 安装仍以原交付清单为准。
-屏幕例程还需要 Pillow。1.0.4 RC1 完整 bundle 计划附带双架构 Pillow wheel，
+屏幕例程还需要 Pillow。2.0.0 RC1 完整 bundle 计划附带双架构 Pillow wheel，
 可用 `python -m pip install --no-index --find-links ./wheelhouse Pillow==12.0.0` 安装。
 
 | 项目 | 支持范围 |
 | --- | --- |
 | Python / 主机 | CPython 3.10.x；Linux x86_64 或 aarch64；发布基线 manylinux_2_35 |
-| Body | 默认 BodyCmd3（踝 PR）；显式 BodyCmd4（踝电机 AB）；BodyState3 / BodyInfo 始终为 PR；31 槽 |
-| Control | 请求、ACK、状态协议 4 |
+| Body | BodyState v4 同时提供电机与虚拟关节反馈，BodyCmd v6 按 RobotInfo v3 声明的关节空间和顺序发送 |
+| Control | 请求、ACK、状态均使用 Control v5，进入 EXTERNAL 时协商 `joint_space` |
 | EndEffector | Info1 / Cmd2 / State2 / Touch1；SetTouch2；支持 `ControlMode.CURRENT`（纯 SI 安培 `A`，无 0..1000 归一化；BrainCo Revo2 支持能力位授权的 6 轴电流，电流模式须 500 ms 内周期保活，超时自动撤防） |
 | 依赖 | 固定组合见 `compatibility.json`；不跨代混装 |
 | native | SDK wheel 内置编解码和按需加载的 ONNX 组件，无纯 Python 降级包 |
 
 ## 安装与只读检查
 
-以下仅从已交付、确含 `1.0.4rc1` SDK wheel 的完整 bundle 根目录运行。SDK 默认在用户 PC；只有明确在 S100 本机运行时，先 source `/app/script/env.sh`，再激活 venv。使用新环境，保留旧安装。
+以下仅从已交付、确含 `2.0.0rc1` SDK wheel 的完整 bundle 根目录运行。SDK 默认在用户 PC；只有明确在 S100 本机运行时，先 source `/app/script/env.sh`，再激活 venv。使用新环境，保留旧安装。
 
 ```bash
 python3.10 -m venv venv
 source venv/bin/activate
-python -m pip install --no-index --find-links ./wheelhouse 'locomotion-aorta[trace]==1.0.4rc1'
+python -m pip install --no-index --find-links ./wheelhouse 'locomotion-aorta[trace]==2.0.0rc1'
 python -m pip check
 python examples/body_state_subscriber/body_state_subscriber.py --help
 ```
@@ -82,7 +87,8 @@ python examples/body_state_subscriber/body_state_subscriber.py --group "$AORTA_G
 
 本地检查入口为 `make check`；native 安装测试、生成绑定测试和设备验收分别记录。ONNX 构建与审计见 `demo_onnx/README.md`。`AGENTS.md` 为 agent 规则唯一正文，`CLAUDE.md` 保持相对软链接。不要在安装步骤启动运动示例。
 
-原生踝策略可显式构造 `BodyCmd(..., protocol_version=BODY_CMD_MOTOR_THETA_PROTOCOL_VERSION)`。
-v4 的踝槽 4/5/10/11 中 q、dq、tau、kp、kd 均属于电机 A/B 坐标，SDK 不做 PR/AB 转换。
-须配套支持该合同的固件和 `ankle_command_space: motor_theta`、`ankle_virtual_pd_intent: false`；
-普通 PR 示例继续使用默认 v3。状态和发现中的 PR 限位不能当作 AB 命令限位。
+原生踝策略在机器人声明支持电机空间时，使用
+`enter_external(joint_space=JointSpace.MOTOR)` 进入 EXTERNAL，再发送
+`BodyCmd(..., protocol_version=6, joint_space=JointSpace.MOTOR)`。
+按 BodyInfo 的电机顺序及各电机限位构造命令，其中踝部 q、dq、tau、kp、kd 使用电机 A/B 坐标。
+PR 策略使用 `JointSpace.VIRTUAL` 和 BodyInfo 的虚拟关节顺序及限位。

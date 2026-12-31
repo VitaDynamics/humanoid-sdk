@@ -13,7 +13,8 @@ try:
 except ImportError:
     raise unittest.SkipTest('install the policy demo extras to run body31 policy tests')
 
-from locomotion_aorta import BodyJointState, BodyState
+from body_fixtures import sample_state
+from locomotion_aorta import MotorJointState, BodyState
 from locomotion_aorta._policy_state import ASAMPLE_BODY_JOINT_NAMES, PolicyFeedback, PolicyStateSource
 from locomotion_aorta.wbc_tracking_policy import Model
 from test_wbc_tracking_policy import policy, example
@@ -25,16 +26,16 @@ class PublicPolicyStateTest(unittest.TestCase):
         before, _ = p.decode(np.linspace(-1,1,28))
         old = dict(zip(p.order, before.joints))
         names = tuple(reversed(p.order))
-        p.bind_body_info(SimpleNamespace(joint_names=names,
-            joints=[SimpleNamespace(body_index=i, is_mock=name == 'waist_roll_joint',
-                                    supported_fields=31, valid_limits=1, q_min=-3., q_max=3.)
+        p.bind_body_info(SimpleNamespace(virtual_joint_names=names,
+            virtual_joints=[SimpleNamespace(index=i, name=name, is_mock=name == 'waist_roll_joint',
+                                    limits=SimpleNamespace(supported_fields=31, valid_limits=1, q_min=-3., q_max=3.))
                     for i, name in enumerate(names)]))
         after, _ = p.decode(np.linspace(-1,1,28))
         self.assertEqual(dict(zip(names, after.joints)), old)
         self.assertEqual(after.joints[names.index('waist_roll_joint')].kp, 0.)
 
     def test_snapshot_uses_actual_callback_clocks_and_uint64(self):
-        state = BodyState(2**64-1, (BodyJointState(),)*31, ts_state_real_us=123,
+        state = sample_state(2**64-1, (MotorJointState(),)*31, ts_state_real_us=123,
                           applied_session_id=2**63, applied_sequence=2**64-1, ts_first_output_us=42)
         snapshots = [SimpleNamespace(body_state=lambda: state, received_monotonic_ns=i,
                                      received_realtime_ns=100+i) for i in (8,9)]
@@ -96,9 +97,9 @@ class PublicPolicyStateTest(unittest.TestCase):
                 p = VelocityModePolicy(root)
             before = dict(zip(p.order,p.decode(np.zeros(28,np.float32))))
             names = tuple(reversed(ASAMPLE_BODY_JOINT_NAMES))
-            p.bind_body_info(SimpleNamespace(joint_names=names,
-                joints=[SimpleNamespace(body_index=i, is_mock=name == 'waist_roll_joint',
-                                        supported_fields=31, valid_limits=1, q_min=-3., q_max=3.)
+            p.bind_body_info(SimpleNamespace(virtual_joint_names=names,
+                virtual_joints=[SimpleNamespace(index=i, name=name, is_mock=name == 'waist_roll_joint',
+                                        limits=SimpleNamespace(supported_fields=31, valid_limits=1, q_min=-3., q_max=3.))
                         for i, name in enumerate(names)]))
             self.assertEqual(dict(zip(p.order,p.decode(np.zeros(28,np.float32)))), before)
             self.assertEqual(p.inventory['body_joint_names'], p.order)
@@ -113,7 +114,8 @@ class PublicPolicyStateTest(unittest.TestCase):
         import body_state_schema_meta
         import flatbuffers
         from lowlevel.BodyState import BodyStateT
-        from lowlevel.BodyJointState import BodyJointStateT
+        from lowlevel.MotorJointState import MotorJointStateT
+        from lowlevel.VirtualJointState import VirtualJointStateT
         from locomotion_aorta import BODY_STATE_TOPIC
         from mcap.writer import Writer
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,12 +126,13 @@ class PublicPolicyStateTest(unittest.TestCase):
                 schema = writer.register_schema('lowlevel.BodyState','flatbuffer',body_state_schema_meta.SCHEMA_BFBS)
                 channel = writer.register_channel(BODY_STATE_TOPIC,'flatbuffer',schema)
                 for i in range(3):
-                    raw = BodyStateT(protocolVersion=3,runtimeId=11,stateId=2**63+i,tsStateRealUs=1_000_000+20_000*i,
-                                    joints=[BodyJointStateT(q=j/4) for j in range(31)])
+                    raw = BodyStateT(protocolVersion=4,runtimeId=11,stateId=2**63+i,tsStateRealUs=1_000_000+20_000*i,
+                                    motorJoints=[MotorJointStateT(q=j/4) for j in range(31)],
+                                    virtualJoints=[VirtualJointStateT(q=j/4) for j in range(31)])
                     builder = flatbuffers.Builder(2048);builder.Finish(raw.Pack(builder))
                     writer.add_message(channel,100+i,bytes(builder.Output()),100+i)
                 writer.finish()
             frames = list(example.replay_states(path,3,.02))
         self.assertEqual([s.state_id for s,_ in frames], [2**63+i for i in range(3)])
         self.assertTrue(all(s.received_monotonic_ns==s.received_realtime_ns==0 for s,_ in frames))
-        self.assertEqual(frames[-1][0].joints[30].q, 7.5)
+        self.assertEqual(frames[-1][0].virtual_joints[30].q, 7.5)

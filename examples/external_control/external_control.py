@@ -12,7 +12,7 @@ from locomotion_aorta import (
     ExternalPhase,
     BodyStateArrays,
     BodyCmd,
-    BodyJointCmd,
+    JointCmd,
     BodyCmdAction,
     JointError,
     BODY_SLOTS,
@@ -21,7 +21,11 @@ from locomotion_aorta import (
 from locomotion_aorta.trace.cli import add_trace_arguments, resolve_trace_output
 
 
+from locomotion_aorta.body_types import _BODY_FIELD_Q, _BODY_FIELD_KP, _BODY_FIELD_KD
+
+_POSITION_CONTROL_FIELDS = _BODY_FIELD_Q | _BODY_FIELD_KP | _BODY_FIELD_KD
 COMMAND_SLOTS = BODY_SLOTS
+_ACTIVE_JOINT_COUNT = BODY_SLOTS - 1
 PERIOD_S = 0.02
 MAX_PEAK_SPEED_RAD_S = 0.10
 MIN_SEGMENT_DURATION_S = 2.0
@@ -69,7 +73,7 @@ def run(
 ) -> None:
     info = require_body_info(controller, timeout, emit_info=emit)
     target_slots = _body_target_slots(info, require_zero=True)
-    target_names = tuple(info.joint_names[i] for i in target_slots)
+    target_names = tuple(info.virtual_joint_names[i] for i in target_slots)
     start_state = _wait_for_stationary_body_state(
         controller,
         body_info=info,
@@ -78,7 +82,7 @@ def run(
         monotonic=monotonic,
         target_slots=target_slots,
     )
-    positions = start_state.q
+    positions = start_state.virtual_q
     start_q = tuple(float(q) if i in target_slots else 0.0 for i, q in enumerate(positions))
     return_q = list(start_q)
     # Offset only the elbows toward zero to avoid the observed hip interference.
@@ -132,7 +136,7 @@ def run(
             if stale:
                 raise RuntimeError("body state became stale during the trajectory")
 
-            controller.publish(_position_command(q, state), target_names=target_names, required_fields=0x19)
+            controller.publish(_position_command(q, state), target_names=target_names, required_fields=_POSITION_CONTROL_FIELDS)
             next_publish = max(next_publish + PERIOD_S, monotonic() + PERIOD_S)
             return state
 
@@ -177,8 +181,7 @@ def require_body_info(controller: PullController, timeout: float, *, emit_info=N
         raise RuntimeError(f"get_robot_info failed: status={response.status} {response.error_message}")
     info = response.info
     body = None if info is None else info.body
-    if (body is None or body.slot_count != COMMAND_SLOTS
-            or any(len(v) != COMMAND_SLOTS for v in (body.joint_names, body.joints, body.motor_identities))):
+    if body is None or len(body.virtual_joints) != COMMAND_SLOTS:
         raise RuntimeError("get_robot_info did not provide the public31 body roster")
     if emit_info is not None:
         from locomotion_aorta._policy_state import format_robot_info
@@ -191,17 +194,15 @@ def _body_target_slots(body_info, *, require_zero=False):
     from locomotion_aorta._policy_state import body_joint_order
 
     path = Path(__file__).resolve().parents[1] / 'fixed_stand_pose/fixed_stand_profile.json'
-    names = tuple(body_info.joint_names)
+    names = tuple(body_info.virtual_joint_names)
     targets = frozenset(json.loads(path.read_text())['joint_gains'])
-    if (body_info.slot_count != COMMAND_SLOTS or len(body_info.joints) != COMMAND_SLOTS
-            or len(targets) != 30 or not targets.issubset(names)
-            or any(cap.body_index != i for i, cap in enumerate(body_info.joints))):
+    if len(targets) != _ACTIVE_JOINT_COUNT or not targets.issubset(names):
         raise ValueError('the full 30-joint Body action profile is required')
     body_joint_order(body_info, required_names=targets)
     slots = tuple(i for i, name in enumerate(names) if name in targets)
     if require_zero:
         invalid = [names[i] for i in slots
-                   if not body_info.joints[i].q_min <= 0.0 <= body_info.joints[i].q_max]
+                   if not body_info.virtual_joints[i].limits.q_min <= 0.0 <= body_info.virtual_joints[i].limits.q_max]
         if invalid:
             raise ValueError('; '.join(f'{name}: zero outside position limit' for name in invalid))
     return slots
@@ -239,7 +240,7 @@ def _wait_for_stationary_body_state(
             last_new_time = now
             if any(
                 abs(dq) > STATIONARY_DQ_RAD_S
-                for i, dq in enumerate(latest.dq) if i in target_slots
+                for i, dq in enumerate(latest.virtual_dq) if i in target_slots
             ):
                 stationary_since = None
             elif stationary_since is None:
@@ -263,22 +264,25 @@ def _validate_body_state(
         target_slots = _body_target_slots(body_info)
     if not target_slots:
         raise ValueError('Body action has no target slots')
-    if not state.attitude_valid:
+    if not state.hip_attitude_valid:
         raise RuntimeError("body state attitude is invalid")
-    q, dq, errors = state.q, state.dq, state.error_code
-    if any(len(column) != COMMAND_SLOTS for column in (q, dq, errors)):
-        raise RuntimeError(f"body state requires {COMMAND_SLOTS} motor slots")
-    for index in target_slots:
-        position, velocity, error = q[index], dq[index], errors[index]
+    q, dq = state.virtual_q, state.virtual_dq
+    if len(q) != COMMAND_SLOTS or len(dq) != COMMAND_SLOTS:
+        raise RuntimeError(f"body state requires {COMMAND_SLOTS} virtual slots")
+    for index, error in enumerate(state.motor_error_code):
         if error != JointError.NONE:
             raise RuntimeError(f"body state motor[{index}] error_code={error}")
+    for index in target_slots:
+        if not state.virtual_joint_valid_mask & (1 << index):
+            raise RuntimeError(f"body state virtual joint[{index}] is invalid")
+        position, velocity = q[index], dq[index]
         if not math.isfinite(position) or not math.isfinite(velocity):
-            raise RuntimeError(f"body state motor[{index}] q/dq is not finite")
-        cap = body_info.joints[index]
-        if not cap.q_min - position_limit_tolerance_rad <= position <= cap.q_max + position_limit_tolerance_rad:
-            raise RuntimeError(f"body state motor[{index}] q is outside BodyInfo limit")
+            raise RuntimeError(f"body state virtual joint[{index}] q/dq is not finite")
+        cap = body_info.virtual_joints[index]
+        if not cap.limits.q_min - position_limit_tolerance_rad <= position <= cap.limits.q_max + position_limit_tolerance_rad:
+            raise RuntimeError(f"body state virtual joint[{index}] q is outside BodyInfo limit")
         if require_stationary and abs(velocity) > STATIONARY_DQ_RAD_S:
-            raise RuntimeError(f"body state motor[{index}] is moving at {velocity:.3f} rad/s")
+            raise RuntimeError(f"body state virtual joint[{index}] is moving at {velocity:.3f} rad/s")
 
 
 def _segment_steps(start_q: Sequence[float]) -> int:
@@ -294,12 +298,12 @@ def _position_command(q: Sequence[float], state: BodyStateArrays | None = None) 
     if len(q) != COMMAND_SLOTS:
         raise ValueError(f"position command must contain {COMMAND_SLOTS} slots")
     commands = tuple(
-        BodyJointCmd(q=position, kp=kp, kd=kd)
+        JointCmd(q=position, kp=kp, kd=kd)
         for position, kp, kd in zip(q, DEMO_KP, FIXED_STAND_KD)
     )
     return BodyCmd(joints=commands, action=BodyCmdAction.EXTERNAL,
                   input_state_id=0 if state is None else state.state_id,
-                  input_state_ts_real_us=0 if state is None else state.ts_state_real_us)
+                  input_state_ts_us=0 if state is None else state.ts_state_real_us)
 
 
 def _publish_segment(
@@ -339,8 +343,8 @@ def _publish_dwell(
         state = publish(target)
         now = monotonic()
         at_endpoint = all(
-            abs(state.q[i] - target[i]) <= position_tolerance_rad
-            and abs(state.dq[i]) <= STATIONARY_DQ_RAD_S
+            abs(state.virtual_q[i] - target[i]) <= position_tolerance_rad
+            and abs(state.virtual_dq[i]) <= STATIONARY_DQ_RAD_S
             for i in target_slots
         )
         if at_endpoint:

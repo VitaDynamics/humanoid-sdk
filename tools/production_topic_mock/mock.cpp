@@ -127,9 +127,11 @@ void ReceiveCommand(const aorta_bytes_view_t *view,
     if (!lowlevel::VerifyBodyCmdBuffer(verifier))
       throw std::runtime_error("invalid BodyCmd FlatBuffer");
     const auto *value = lowlevel::GetBodyCmd(bytes.data());
-    if (value->protocol_version() != 3 || !value->runtime_id() ||
+    const bool motor = value->joint_space() == lowlevel::JointSpace_MOTOR;
+    const auto count = motor ? pm::kMotorSlots : pm::kSlots;
+    if (value->protocol_version() != pm::kBodyCmdVersion || !value->runtime_id() ||
         value->action() != lowlevel::BodyCmdAction_EXTERNAL ||
-        !value->joints() || value->joints()->size() != pm::kSlots)
+        !value->joints() || value->joints()->size() != count)
       throw std::runtime_error("invalid BodyCmd protocol/action/slot count");
     pm::Command cmd;
     cmd.runtime = value->runtime_id();
@@ -137,11 +139,16 @@ void ReceiveCommand(const aorta_bytes_view_t *view,
     cmd.session = value->session_id();
     cmd.sequence = value->sequence();
     cmd.input_state_id = value->input_state_id();
-    cmd.input_state_real_us = value->input_state_ts_real_us();
+    cmd.input_state_ts_us = value->input_state_ts_us();
+    cmd.version = value->protocol_version();
+    cmd.layout_fingerprint = value->layout_fingerprint();
+    cmd.infer_duration_us = value->infer_duration_us();
+    cmd.joint_space = value->joint_space();
     cmd.client_created_us = value->ts_client_created_us();
     cmd.client_send_us = value->ts_client_send_us();
-    for (size_t j = 0; j < pm::kSlots; ++j) {
-      const auto *joint = value->joints()->Get(j);
+    for (size_t i = 0; i < count; ++i) {
+      const size_t j = motor && i >= pm::kUninstalledSlot ? i + 1 : i;
+      const auto *joint = value->joints()->Get(i);
       cmd.q[j] = joint->q();
       cmd.dq[j] = joint->dq();
       cmd.tau[j] = joint->tau();
@@ -181,7 +188,7 @@ void ReceiveRequest(const aorta_bytes_view_t *view,
     const auto bytes = pm::EncodeAck(reply, wall, ++ctx.ack_sequence);
     const bool sent =
         Checked(aorta_publisher_publish(ctx.ack, bytes.data(), bytes.size()),
-                "aorta_publisher_publish(/sdk/foot_humanoid/control/ack)");
+                "aorta_publisher_publish(/control/ack)");
     if (sent)
       ctx.protocol = std::move(proposed);
     else
@@ -375,7 +382,7 @@ std::vector<EEStreams> ConfigureEE(Context& context,const std::filesystem::path&
 }
 void OpenEE(Resources& resources,const std::filesystem::path& schemas,
             EEStreams& stream,EEContext& context) {
-  const auto prefix=std::string("/sdk/foot_humanoid/end_effector/")+(stream.side==1 ? "left" : "right");
+  const auto prefix=std::string("/end_effector/")+(stream.side==1 ? "left" : "right");
   const std::array<const char*,3> roles{"state","info","touch"};
   const std::array<const char*,3> roots{"lowlevel.ee.EndEffectorState","lowlevel.ee.EndEffectorInfo","lowlevel.ee.EndEffectorTouch"};
   for (size_t role=0;role<3;++role) if (stream.periods[role]) {
@@ -472,13 +479,13 @@ int main(int argc, char **argv) {
       const auto schemas =
           std::filesystem::absolute(argv[0]).parent_path() / "generated";
       auto state_pub = Publisher(
-          resources, schemas, "body_state", "/sdk/foot_humanoid/body_state",
+          resources, schemas, "body_state", "/body_state",
           "lowlevel.BodyState", AORTA_QOS_PRESET_SENSOR_DATA);
       context.ack = Publisher(
-          resources, schemas, "control_ack", "/sdk/foot_humanoid/control/ack",
+          resources, schemas, "control_ack", "/control/ack",
           "locomotion_sdk.ControlAck", AORTA_QOS_PRESET_REALTIME_CONTROL);
       auto status_pub = Publisher(resources, schemas, "control_status",
-                                  "/sdk/foot_humanoid/control/status",
+                                  "/control/status",
                                   "locomotion_sdk.ControlStatus",
                                   AORTA_QOS_PRESET_STATE_UPDATE);
       const auto command_qos =
@@ -486,15 +493,15 @@ int main(int argc, char **argv) {
       const auto request_qos =
           aorta_qos_preset(AORTA_QOS_PRESET_REALTIME_CONTROL);
       aorta_sub_t commands = 0, requests = 0;
-      Check(aorta_subscriber_new(resources.node, "/sdk/foot_humanoid/body_cmd",
+      Check(aorta_subscriber_new(resources.node, "/body_cmd",
                                  &command_qos, nullptr, ReceiveCommand,
                                  &context, &commands),
-            "aorta_subscriber_new(/sdk/foot_humanoid/body_cmd)");
+            "aorta_subscriber_new(/body_cmd)");
       resources.subscribers.push_back(commands);
       Check(aorta_subscriber_new(
-                resources.node, "/sdk/foot_humanoid/control/request",
+                resources.node, "/control/request",
                 &request_qos, nullptr, ReceiveRequest, &context, &requests),
-            "aorta_subscriber_new(/sdk/foot_humanoid/control/request)");
+            "aorta_subscriber_new(/control/request)");
       resources.subscribers.push_back(requests);
       const auto info_bfbs = Read(schemas / "get_robot_info.bfbs");
       const auto hash_bytes = Read(schemas / "get_robot_info.sha256");
@@ -506,9 +513,9 @@ int main(int argc, char **argv) {
                                      response_root);
       Check(
           aorta_service_new_with_options(
-              resources.node, "/sdk/foot_humanoid/get_robot_info", &options,
+              resources.node, "/get_robot_info", &options,
               ReplyInfo, &context, &resources.service),
-          "aorta_service_new_with_options(/sdk/foot_humanoid/get_robot_info)");
+          "aorta_service_new_with_options(/get_robot_info)");
       for (auto& stream:ee_streams) OpenEE(resources,schemas,stream,ee_contexts[stream.side-1]);
       std::signal(SIGINT, Stop);
       std::signal(SIGTERM, Stop);
@@ -543,7 +550,7 @@ int main(int argc, char **argv) {
           const auto wall = Wall();
           pm::StampState(bytes, wall);
           Check(aorta_publisher_publish(state_pub, bytes.data(), bytes.size()),
-                "aorta_publisher_publish(/sdk/foot_humanoid/body_state)");
+                "aorta_publisher_publish(/body_state)");
           Advance(next_state, state_period, now);
         }
         if (now >= next_status) {
@@ -556,7 +563,7 @@ int main(int argc, char **argv) {
           const auto bytes =
               pm::EncodeStatus(status, Mono(), Wall(), ++status_publication);
           Check(aorta_publisher_publish(status_pub, bytes.data(), bytes.size()),
-                "aorta_publisher_publish(/sdk/foot_humanoid/control/status)");
+                "aorta_publisher_publish(/control/status)");
           Advance(next_status, 20000000, now);
         }
         uint64_t next_ee=finish;

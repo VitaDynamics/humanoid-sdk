@@ -21,17 +21,17 @@ from .transport import _decode_control_status
 from ._body_codec import decode_body_state, unpack_body_cmd
 from ._motor_codec import unpack_motor_states
 from .types import HumanoidLowState
-from .body_types import BodyCmd, BODY_SLOTS
+from .body_types import BodyCmd
 
 
 TOPICS = {
-    "body_state": "/sdk/foot_humanoid/body_state",
-    "body_cmd": "/sdk/foot_humanoid/body_cmd",
-    "control_status": "/sdk/foot_humanoid/control/status",
+    "body_state": "/body_state",
+    "body_cmd": "/body_cmd",
+    "control_status": "/control/status",
 }
 # Historical MCAP kinds are explicit offline choices, never live or command fallbacks.
 ARCHIVE_TOPICS = {
-    "lowstate": "/sdk/foot_humanoid/lowstate",
+    "lowstate": "/lowstate",
     "external_command": "/locomotion/external_command",
 }
 MODULES = {
@@ -45,7 +45,7 @@ for _side in ("left", "right"):
     for _kind, _root in (("cmd", "EndEffectorCmd"), ("state", "EndEffectorState"),
                          ("touch", "EndEffectorTouch"), ("info", "EndEffectorInfo")):
         _key = f"{_side}_ee_{_kind}"
-        TOPICS[_key] = f"/sdk/foot_humanoid/end_effector/{_side}/{_kind}"
+        TOPICS[_key] = f"/end_effector/{_side}/{_kind}"
         MODULES[_key] = ("lowlevel.ee." + _root, _root)
 
 
@@ -119,21 +119,19 @@ def decode(kind, payload, bindings):
         return _json_feedback(asdict(record))
     if kind == "body_state":
         state = decode_body_state(view)
-        if len(state.joints) != BODY_SLOTS:
-            raise ValueError("requires31-slot BodyState")
         return _json_feedback(asdict(state))
     if kind == "body_cmd":
         motors = unpack_body_cmd(view)
-        if len(motors) != BODY_SLOTS:
-            raise ValueError("requires31-slot BodyCmd")
         quat = view.RootQuat()
         command = BodyCmd(joints=motors,
                          protocol_version=view.ProtocolVersion(), action=view.Action(),
                          runtime_id=view.RuntimeId(),
                          control_id=view.ControlId(),
                          session_id=view.SessionId(), sequence=view.Sequence(),
-                         input_state_id=view.InputStateId(), input_state_ts_real_us=view.InputStateTsRealUs(),
+                         input_state_id=view.InputStateId(), input_state_ts_us=view.InputStateTsUs(),
                          ts_client_created_us=view.TsClientCreatedUs(), ts_client_send_us=view.TsClientSendUs(),
+                         layout_fingerprint=view.LayoutFingerprint(),
+                         infer_duration_us=view.InferDurationUs(), joint_space=view.JointSpace(),
                          root_quat=None if quat is None else (quat.W(),quat.X(),quat.Y(),quat.Z()))
         return _json_feedback(asdict(command))
     if kind == "lowstate":

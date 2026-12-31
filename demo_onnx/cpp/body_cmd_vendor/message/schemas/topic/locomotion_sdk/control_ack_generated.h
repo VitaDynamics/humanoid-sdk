@@ -15,6 +15,7 @@ static_assert(FLATBUFFERS_VERSION_MAJOR == 25 &&
 
 #include "aorta_base_generated.h"
 #include "control_request_generated.h"
+#include "body_common_generated.h"
 
 namespace locomotion_sdk {
 
@@ -32,11 +33,13 @@ enum ControlErrorCode : uint32_t {
   ControlErrorCode_INVALID_STATE = 1007,
   ControlErrorCode_BUSY = 1008,
   ControlErrorCode_INTERNAL_ERROR = 1009,
+  ControlErrorCode_LAYOUT_MISMATCH = 1010,
+  ControlErrorCode_UNSUPPORTED_JOINT_SPACE = 1011,
   ControlErrorCode_MIN = ControlErrorCode_OK,
-  ControlErrorCode_MAX = ControlErrorCode_INTERNAL_ERROR
+  ControlErrorCode_MAX = ControlErrorCode_UNSUPPORTED_JOINT_SPACE
 };
 
-inline const ControlErrorCode (&EnumValuesControlErrorCode())[10] {
+inline const ControlErrorCode (&EnumValuesControlErrorCode())[12] {
   static const ControlErrorCode values[] = {
     ControlErrorCode_OK,
     ControlErrorCode_UNSUPPORTED_VERSION,
@@ -47,7 +50,9 @@ inline const ControlErrorCode (&EnumValuesControlErrorCode())[10] {
     ControlErrorCode_LEASE_MISMATCH,
     ControlErrorCode_INVALID_STATE,
     ControlErrorCode_BUSY,
-    ControlErrorCode_INTERNAL_ERROR
+    ControlErrorCode_INTERNAL_ERROR,
+    ControlErrorCode_LAYOUT_MISMATCH,
+    ControlErrorCode_UNSUPPORTED_JOINT_SPACE
   };
   return values;
 }
@@ -64,6 +69,8 @@ inline const char *EnumNameControlErrorCode(ControlErrorCode e) {
     case ControlErrorCode_INVALID_STATE: return "INVALID_STATE";
     case ControlErrorCode_BUSY: return "BUSY";
     case ControlErrorCode_INTERNAL_ERROR: return "INTERNAL_ERROR";
+    case ControlErrorCode_LAYOUT_MISMATCH: return "LAYOUT_MISMATCH";
+    case ControlErrorCode_UNSUPPORTED_JOINT_SPACE: return "UNSUPPORTED_JOINT_SPACE";
     default: return "";
   }
 }
@@ -80,14 +87,14 @@ struct ControlAck FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_REASON = 16,
     VT_CONTROL_ID = 18,
     VT_RUNTIME_ID = 20,
-    VT_CLIENT_ID = 22
+    VT_CLIENT_ID = 22,
+    VT_JOINT_SPACE = 24
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
     return GetPointer<const aorta::sys::AortaHeader *>(VT_AORTA_HEADER);
   }
-  /// Control reply wire revision4; a missing/old revision cannot confirm new numeric
-  /// authority.
+  /// Strict control reply wire revision 5; missing (0) or mismatched revisions are rejected.
   uint32_t protocol_version() const {
     return GetField<uint32_t>(VT_PROTOCOL_VERSION, 0);
   }
@@ -131,6 +138,10 @@ struct ControlAck FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint64_t client_id() const {
     return GetField<uint64_t>(VT_CLIENT_ID, 0);
   }
+  /// Canonical session joint space echoed by the manager; UNKNOWN when none.
+  lowlevel::JointSpace joint_space() const {
+    return static_cast<lowlevel::JointSpace>(GetField<uint8_t>(VT_JOINT_SPACE, 0));
+  }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -147,6 +158,7 @@ struct ControlAck FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint64_t>(verifier, VT_CONTROL_ID, 8) &&
            VerifyField<uint64_t>(verifier, VT_RUNTIME_ID, 8) &&
            VerifyField<uint64_t>(verifier, VT_CLIENT_ID, 8) &&
+           VerifyField<uint8_t>(verifier, VT_JOINT_SPACE, 1) &&
            verifier.EndTable();
   }
 };
@@ -185,6 +197,9 @@ struct ControlAckBuilder {
   void add_client_id(uint64_t client_id) {
     fbb_.AddElement<uint64_t>(ControlAck::VT_CLIENT_ID, client_id, 0);
   }
+  void add_joint_space(lowlevel::JointSpace joint_space) {
+    fbb_.AddElement<uint8_t>(ControlAck::VT_JOINT_SPACE, static_cast<uint8_t>(joint_space), 0);
+  }
   explicit ControlAckBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -207,7 +222,8 @@ inline ::flatbuffers::Offset<ControlAck> CreateControlAck(
     ::flatbuffers::Offset<::flatbuffers::String> reason = 0,
     uint64_t control_id = 0,
     uint64_t runtime_id = 0,
-    uint64_t client_id = 0) {
+    uint64_t client_id = 0,
+    lowlevel::JointSpace joint_space = lowlevel::JointSpace_UNKNOWN) {
   ControlAckBuilder builder_(_fbb);
   builder_.add_client_id(client_id);
   builder_.add_runtime_id(runtime_id);
@@ -217,6 +233,7 @@ inline ::flatbuffers::Offset<ControlAck> CreateControlAck(
   builder_.add_request_id(request_id);
   builder_.add_protocol_version(protocol_version);
   builder_.add_aorta_header(aorta_header);
+  builder_.add_joint_space(joint_space);
   builder_.add_accepted(accepted);
   builder_.add_operation(operation);
   return builder_.Finish();
@@ -233,7 +250,8 @@ inline ::flatbuffers::Offset<ControlAck> CreateControlAckDirect(
     const char *reason = nullptr,
     uint64_t control_id = 0,
     uint64_t runtime_id = 0,
-    uint64_t client_id = 0) {
+    uint64_t client_id = 0,
+    lowlevel::JointSpace joint_space = lowlevel::JointSpace_UNKNOWN) {
   auto request_id__ = request_id ? _fbb.CreateString(request_id) : 0;
   auto reason__ = reason ? _fbb.CreateString(reason) : 0;
   return locomotion_sdk::CreateControlAck(
@@ -247,7 +265,8 @@ inline ::flatbuffers::Offset<ControlAck> CreateControlAckDirect(
       reason__,
       control_id,
       runtime_id,
-      client_id);
+      client_id,
+      joint_space);
 }
 
 inline const locomotion_sdk::ControlAck *GetControlAck(const void *buf) {

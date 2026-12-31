@@ -1,4 +1,4 @@
-"""Pinned Aorta header adapter and native BodyCmd3 encoder."""
+"""Pinned Aorta header adapter and native BodyCmd6 encoder."""
 import hashlib
 import time
 from functools import lru_cache
@@ -14,7 +14,7 @@ def _state_decoder():
             or meta.SCHEMA_HASH_HEX != _body_cmd_native.BODY_STATE_SCHEMA_SHA256
             or hashlib.sha256(meta.SCHEMA_BFBS).hexdigest()
             != _body_cmd_native.BODY_STATE_SCHEMA_SHA256):
-        raise RuntimeError('native BodyState decoder requires the pinned BodyState3 schema')
+        raise RuntimeError('native BodyState decoder requires the pinned BodyState4 schema')
     return _body_cmd_native.decode_state
 
 
@@ -87,13 +87,12 @@ class NativeBodyPublisher:
     def __init__(self, publisher, schema_meta):
         from . import _body_cmd_native
         from .body_types import BODY_CMD_PROTOCOL_VERSION
-        if (BODY_CMD_PROTOCOL_VERSION != 3 or
-                getattr(_body_cmd_native, 'BODY_CMD_PROTOCOL_VERSION', None) != 3):
-            raise RuntimeError('native BodyCmd encoder requires the R3 BodyCmd3 contract')
+        if getattr(_body_cmd_native, 'BODY_CMD_PROTOCOL_VERSION', None) != BODY_CMD_PROTOCOL_VERSION:
+            raise RuntimeError('native BodyCmd encoder requires the BodyCmd6 contract')
         if (schema_meta.SCHEMA_HASH_HEX != _body_cmd_native.BODY_SCHEMA_SHA256
                 or hashlib.sha256(schema_meta.SCHEMA_BFBS).hexdigest()
                 != _body_cmd_native.BODY_SCHEMA_SHA256):
-            raise RuntimeError('native BodyCmd encoder requires the pinned BodyCmd3 schema')
+            raise RuntimeError('native BodyCmd encoder requires the pinned BodyCmd6 schema')
         self.publisher = publisher
         self.native = _body_cmd_native
         self._header = _prepare_header(publisher, self.native.HeaderContext)

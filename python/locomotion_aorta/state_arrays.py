@@ -1,47 +1,58 @@
 """Owned NumPy body feedback. Importing this module does not import NumPy."""
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from functools import cached_property
 from typing import Any
 from ._trace_context import current_sink, copy_reference
 
-from .body_types import BodyState, BodyJointState, BodyImuState, BodyImuSample
+from .body_types import (
+    BodyImuLocation, BodyImuState, BodySampleStatus, BodyState, MotorJointState, VirtualJointState,
+)
 
 
 @dataclass(frozen=True, eq=False)
 class BodyStateArrays:
-    """Independent read-only arrays; every wire integer keeps its full width.
+    """Read-only, independently owned motor, virtual and IMU feedback columns.
 
-    joint_stamps_us columns: acquired, ingested, assembled.
-    imu_stamps_us columns: sampled, acquired, ingested, assembled.
-    imu_values columns: quaternion WXYZ, gyroscope XYZ, accelerometer XYZ,
-    RPY in degrees. Rows with imu_state_present == 0 have no IMU state;
-    their zero storage is not a measured value. Receipt clocks are local
-    monotonic/realtime; the context stamp is the Core pull assembly clock.
+    IMU stamps are sampled, acquired, ingested and assembled. IMU values are
+    quaternion WXYZ, gyro, low-G acceleration, RPY, high-G acceleration and
+    temperature, in wire order. Use the status columns to interpret validity.
     """
+
     state_id: int
-    q: Any
-    dq: Any
-    tau_est: Any
-    joint_stamps_us: Any
-    error_code: Any
+    motor_q: Any
+    motor_dq: Any
+    motor_tau_est: Any
+    motor_error_code: Any
+    motor_dt_acquired_hw_us: Any
+    motor_dt_ingested_us: Any
+    motor_dt_assembled_us: Any
+    motor_temperature_deg_c: Any
+    motor_mos_temperature_deg_c: Any
+    motor_voltage_10mv: Any
+    motor_sample_status: Any
+    virtual_q: Any
+    virtual_dq: Any
+    virtual_tau_est: Any
+    virtual_joint_valid_mask: int
     imu_values: Any
     imu_stamps_us: Any
     imu_location: Any
     imu_status: Any
-    imu_state_present: Any
+    imu_high_g_status: Any
     protocol_version: int
-    roster_version: int
     ts_state_real_us: int
     ts_state_pub_us: int
     ts_consumed_us: int
-    attitude_valid: bool
     applied_session_id: int
     applied_sequence: int
     ts_first_output_us: int
     runtime_id: int
-    ts_control_us: int
-    applied_key_valid: bool
-    association_source_type: int
+    ts_hw_base_us: int
+    applied_policy_id: int
+    applied_input_state_id: int
+    applied_input_state_ts_us: int
+    applied_policy_stage_dt_us: int
+    applied_infer_duration_us: int
     received_monotonic_ns: int = 0
     received_realtime_ns: int = 0
     pull_context_receive_stamp_ns: int = 0
@@ -50,37 +61,43 @@ class BodyStateArrays:
     def stamp_ns(self):
         return self.ts_state_real_us * 1000
 
+    @property
+    def hip_attitude_valid(self) -> bool:
+        return any(location == BodyImuLocation.HIP and status == BodySampleStatus.OK
+                   for location, status in zip(self.imu_location, self.imu_status))
+
     @cached_property
-    def joints(self):
-        """Explicit compatibility materialization; policies can use arrays directly."""
-        return tuple(BodyJointState(*(int(v) for v in self.joint_stamps_us[i]),
-                     float(self.q[i]), float(self.dq[i]), float(self.tau_est[i]),
-                     int(self.error_code[i])) for i in range(len(self.q)))
+    def motor_joints(self):
+        return tuple(MotorJointState(
+            int(self.motor_dt_acquired_hw_us[i]), int(self.motor_dt_ingested_us[i]),
+            int(self.motor_dt_assembled_us[i]), float(q), float(self.motor_dq[i]),
+            float(self.motor_tau_est[i]), int(self.motor_error_code[i]),
+            int(self.motor_temperature_deg_c[i]), int(self.motor_mos_temperature_deg_c[i]),
+            int(self.motor_voltage_10mv[i]), int(self.motor_sample_status[i]),
+        ) for i, q in enumerate(self.motor_q))
+
+    @cached_property
+    def virtual_joints(self):
+        return tuple(VirtualJointState(float(q), float(dq), float(tau))
+                     for q, dq, tau in zip(self.virtual_q, self.virtual_dq, self.virtual_tau_est))
 
     @cached_property
     def imu_states(self):
-        result = []
-        for i, values in enumerate(self.imu_values):
-            state = (BodyImuState(*(tuple(float(v) for v in values[a:b])
-                       for a, b in ((0, 4), (4, 7), (7, 10), (10, 13))))
-                     if self.imu_state_present[i] else None)
-            result.append(BodyImuSample(int(self.imu_location[i]), state,
-                          int(self.imu_status[i]), *(int(v) for v in self.imu_stamps_us[i])))
-        return tuple(result)
+        return tuple(BodyImuState(
+            *(int(v) for v in self.imu_stamps_us[i]),
+            *(tuple(float(v) for v in values[a:b])
+              for a, b in ((0, 4), (4, 7), (7, 10), (10, 13), (13, 16))),
+            float(values[16]), int(self.imu_location[i]), int(self.imu_status[i]),
+            int(self.imu_high_g_status[i]),
+        ) for i, values in enumerate(self.imu_values))
 
     def body_state(self):
-        return copy_reference(self, BodyState(self.state_id, self.joints, self.protocol_version,
-                         self.roster_version, self.ts_state_real_us,
-                         self.ts_state_pub_us, self.ts_consumed_us,
-                         self.attitude_valid, self.imu_states,
-                         self.applied_session_id, self.applied_sequence,
-                         self.ts_first_output_us, self.runtime_id,
-                         self.ts_control_us, self.applied_key_valid,
-                         self.association_source_type))
+        return copy_reference(self, BodyState(
+            **{field.name: getattr(self, field.name) for field in fields(BodyState)}))
 
 
 def decode_body_state_arrays(payload):
-    """Decode pinned BodyState3 bytes, preserving absent vectors and unknown values."""
+    """Decode pinned BodyState v4 bytes while preserving unknown values."""
     from ._native_body_codec import _state_decoder
     from . import _body_cmd_native
     _state_decoder()  # Shared BFBS identity guard; no silent Python fallback.

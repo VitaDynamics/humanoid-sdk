@@ -9,8 +9,24 @@
 
 namespace production_mock {
 constexpr size_t kSlots = 31;
+constexpr size_t kUninstalledSlot = 14;
+constexpr size_t kMotorSlots = kSlots - 1;
+constexpr uint64_t kMockLayoutFingerprint = 1;
+constexpr uint32_t kControlVersion = 5;
+constexpr uint32_t kBodyCmdVersion = 6;
+extern const uint8_t kVirtualSpace;
+extern const uint8_t kMotorSpace;
+constexpr uint32_t kBodyStateVersion = 4;
+constexpr uint32_t kRobotInfoVersion = 3;
+constexpr uint64_t kNanosecondsPerMicrosecond = 1000;
+constexpr int16_t kMockMotorTemperatureC = 22;
+constexpr int16_t kMockMosTemperatureC = 24;
+constexpr uint16_t kMockVoltage10mv = 4800;
+constexpr uint16_t kExternalPolicyId = 1;
+constexpr uint16_t kJointFields = 0x1f;
 inline constexpr int kControlOpCancel = 3;
 inline constexpr int kControlErrorLayoutMismatch = 1010;
+inline constexpr int kControlErrorUnsupportedJointSpace = 1011;
 inline constexpr uint16_t kEEModePosition = 1;
 inline constexpr uint16_t kEEModePositionTorque = 2;
 inline constexpr uint16_t kEEModeCurrent = 3;
@@ -51,13 +67,15 @@ struct Request {
   int operation = 0;
   std::string request_id, action;
   uint64_t client_id = 0, control_id = 0, runtime = 0;
-  uint64_t layout_fingerprint = 0;
+  uint64_t layout_fingerprint = kMockLayoutFingerprint;
+  uint8_t joint_space = kVirtualSpace;
 };
 struct Ack {
   std::string request_id, reason;
   int operation = 0, error = 0;
   bool accepted = false;
   uint64_t client_id = 0, control_id = 0, runtime = 0;
+  uint8_t joint_space = 0;
 };
 struct Status {
   uint64_t status_seq = 1, generation = 0, accepted_sequence = 0;
@@ -65,11 +83,15 @@ struct Status {
   int phase = 0, reject_code = 0;
   std::string request_id;
   uint64_t client_id = 0, control_id = 0, runtime = 0;
+  uint8_t joint_space = 0;
 };
 struct Command {
   uint64_t runtime = 0, control_id = 0;
   uint64_t session = 0, sequence = 0, input_state_id = 0;
-  uint64_t input_state_real_us = 0, client_created_us = 0, client_send_us = 0;
+  uint64_t input_state_ts_us = 0, client_created_us = 0, client_send_us = 0;
+  uint64_t layout_fingerprint = kMockLayoutFingerprint;
+  uint32_t version = kBodyCmdVersion, infer_duration_us = 0;
+  uint8_t joint_space = kVirtualSpace;
   std::array<float, kSlots> q{}, dq{}, tau{}, kp{}, kd{};
 };
 // Synthetic EE fixture declarations and bounded endpoint snapshots. Permission
@@ -141,9 +163,9 @@ struct TouchReply {
   bool success = false, enabled = false, enabled_valid = false;
 };
 struct Output {
-  uint64_t runtime = 0, control_us = 0;
-  bool applied_key_valid = false;
-  uint8_t association_source_type = 0;
+  uint64_t runtime = 0, applied_input_state_id = 0, applied_input_state_ts_us = 0;
+  uint16_t applied_policy_id = 0;
+  uint32_t applied_infer_duration_us = 0;
   uint64_t session = 0, sequence = 0, first_output_us = 0;
   std::array<float, kSlots> q{};
   std::array<std::array<float, 4>, 2> imu_q{
@@ -153,7 +175,7 @@ class Protocol {
  public:
   Protocol(uint64_t seed, uint64_t command_timeout_ns,
            uint64_t prepare_timeout_ns, int reject_operation = 0,
-           uint64_t expected_layout_fingerprint = 0);
+           uint64_t expected_layout_fingerprint = kMockLayoutFingerprint);
   Ack RequestControl(const Request&, uint64_t now_ns);
   bool Accept(const Command&, uint64_t now_ns);
   bool Tick(uint64_t now_ns, uint64_t wall_us);

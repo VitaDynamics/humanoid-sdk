@@ -63,12 +63,12 @@ def feedback_age_ns(state, monotonic_ns):
 
 
 def joint_columns(state):
-    """Read native array columns without materializing 31 compatibility DTOs."""
-    if hasattr(state, 'q') and hasattr(state, 'error_code'):
-        return state.q, state.dq, state.error_code
-    joints = state.joints
-    return (tuple(j.q for j in joints), tuple(j.dq for j in joints),
-            tuple(j.error_code for j in joints))
+    """Read virtual positions/velocities and physical motor errors."""
+    if hasattr(state, 'motor_error_code'):
+        return state.virtual_q, state.virtual_dq, state.motor_error_code
+    return (tuple(j.q for j in state.virtual_joints),
+            tuple(j.dq for j in state.virtual_joints),
+            tuple(j.error_code for j in state.motor_joints))
 
 
 def state_log_fields(state):

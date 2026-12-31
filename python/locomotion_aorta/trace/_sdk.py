@@ -6,6 +6,7 @@ import math
 import threading
 import uuid
 from .. import _trace_context
+from ..types import JointSpace
 from contextlib import nullcontext
 
 from .session import Kind, Outcome, Session, _metadata, _native
@@ -18,7 +19,8 @@ STAGES = ('body_read', 'body_publish', 'endpoint_feedback', 'endpoint_publish',
 NATIVE_STAGES = ('body_encode', 'endpoint_encode', 'body_decode', 'endpoint_decode', 'touch_decode', 'native_inference')
 RECEIVE_STAGES = ('body_take', 'body_admission_gate', 'endpoint_callback')
 BODY_COMMAND_COLUMNS = ('q', 'dq', 'tau', 'kp', 'kd')
-BODY_STATE_COLUMNS = ('q', 'dq', 'tau_est', 'error_code')
+BODY_STATE_COLUMNS = ('motor_q', 'motor_dq', 'motor_tau_est', 'motor_error_code',
+                      'virtual_q', 'virtual_dq', 'virtual_tau_est')
 EE_COMMAND_COLUMNS = ('pos', 'vel', 'vel_limit', 'tau', 'current')
 EE_STATE_COLUMNS = ('pos', 'vel', 'tau', 'current', 'temperature_c', 'error_code')
 
@@ -83,7 +85,7 @@ class Trace:
                 },
                 'discovery_layout': ['byte_offset', 'total_bytes', 'little_endian_words'],
                 'touch_request_semantics': 'RPC entry/return; not a new feedback sample',
-                'column_order': 'field-major, in the original fixed axis order',
+                'column_order': 'field-major, in the corresponding joint space or endpoint axis order',
                 'validity_order': 'one byte per value, followed by one byte per point time',
                 'layouts': {
                     'body_command': BODY_COMMAND_COLUMNS,
@@ -96,9 +98,10 @@ class Trace:
                         'sample_status', 'status_valid_mask', 'ready',
                         'output_allowed', 'inhibit_reason', 'touch_enabled',
                         'snapshot_role', 'axis_field_masks_follow'],
-                    'body_state_integers': ['axis_count', 'applied_key_valid',
-                        'association_source_type'],
-                    'body_command_integers': ['axis_count', 'protocol_version',
+                    'body_state_integers': ['motor_count', 'virtual_count', 'applied_policy_id',
+                        'applied_input_state_id', 'applied_policy_stage_dt_us_i32',
+                        'applied_infer_duration_us', 'virtual_joint_valid_mask'],
+                    'body_command_integers': ['axis_count', 'protocol_version', 'joint_space', 'infer_duration_us',
                         'required_fields', 'required_fields_known',
                         'target_slot_mask', 'target_scope_known'],
                     'control_integers': ['client_id', 'generation', 'status_seq',
@@ -112,15 +115,15 @@ class Trace:
                     'touch_region_times': ['request', 'hardware_acquired', 'source', 'ingested', 'publish'],
                     'body_command_times': ['client_created', 'client_send', 'input_state_source'],
                     'body_state_times': ['state_source', 'state_publish', 'consumed',
-                        'control_capture', 'first_output', 'client_receipt_monotonic',
+                        'hardware_base', 'first_output', 'client_receipt_monotonic',
                         'client_receipt_realtime', 'pull_context_receive',
-                        'joint_acquired_ingested_assembled_follow'],
+                        'applied_input_state_ts_us', 'motor_acquired_ingested_assembled_follow'],
                     'endpoint_state_times': ['state_source', 'state_publish',
                         'hardware_acquired', 'ingested', 'assembled', 'client_position_receipt'],
                 },
                 'point_time_domains': {
-                    'client_created': 'mapped Vita when available',
-                    'client_send': 'mapped Vita when available',
+                    'client_created': 'client Unix epoch',
+                    'client_send': 'client Unix epoch',
                     'client_receipt_monotonic': 'client CLOCK_MONOTONIC',
                     'client_position_receipt': 'client CLOCK_MONOTONIC',
                     'client_receipt_realtime': 'client CLOCK_REALTIME',
@@ -357,7 +360,11 @@ class Trace:
 
     def discovery(self, reply):
         if reply.info is not None and reply.info.body is not None:
-            self.body_indices = {name: i for i, name in enumerate(reply.info.body.joint_names)}
+            body = reply.info.body
+            self.body_indices = {
+                JointSpace.MOTOR: {name: i for i, name in enumerate(body.motor_joint_names)},
+                JointSpace.VIRTUAL: {name: i for i, name in enumerate(body.virtual_joint_names)},
+            }
         channel = self._channel()
         if channel is not None:
             channel.info(reply, 'robot_info_reply')
@@ -437,7 +444,8 @@ class _Capture:
 
     def _finish(self, token, failed, result, required, targets):
         try:
-            self.native.end(token, failed, result, required, targets, self.owner.body_indices)
+            indices = self.owner.body_indices.get(getattr(result, "joint_space", None), {})
+            self.native.end(token, failed, result, required, targets, indices)
         except Exception:
             self._invalid()
 

@@ -5,7 +5,6 @@ Use the same script/input with baseline and candidate installed/staged packages.
 This is a benchmark, not a unit-test or a real-time acceptance result.
 """
 import argparse
-from dataclasses import fields
 import hashlib
 import json
 import math
@@ -13,10 +12,16 @@ from pathlib import Path
 import platform
 import time
 
-import numpy as np
-from locomotion_aorta import BodyCmd, BodyJointCmd, BodyState
-from locomotion_aorta.body_types import BodyJointState
-from locomotion_aorta.state_arrays import BodyStateArrays
+import flatbuffers
+from lowlevel.BodyImuState import BodyImuStateT
+from lowlevel.BodyState import BodyStateT
+from lowlevel.MotorJointState import MotorJointStateT
+from lowlevel.VirtualJointState import VirtualJointStateT
+
+from locomotion_aorta import (
+    BODY_STATE_PROTOCOL_VERSION, BodyCmd, BodyImuLocation, BodySampleStatus, JointCmd,
+    decode_body_state_arrays,
+)
 from locomotion_aorta.trace import Trace, _sdk, _trace_native
 from locomotion_aorta.trace.reader import Reader
 
@@ -40,18 +45,29 @@ def measure(function, cycles):
 
 
 def inputs():
-    body = BodyState(17, tuple(BodyJointState(0, 0, 0, .1, .2, .3, 0) for _ in range(31)), runtime_id=11)
-    arrays = dict(q=np.full(31, .1, np.float32), dq=np.full(31, .2, np.float32),
-        tau_est=np.full(31, .3, np.float32), error_code=np.zeros(31, np.uint32),
-        joint_stamps_us=np.zeros((31, 3), np.uint64), imu_values=np.zeros((0, 13), np.float32),
-        imu_stamps_us=np.zeros((0, 4), np.uint64), imu_location=np.zeros(0, np.uint8),
-        imu_status=np.zeros(0, np.uint8), imu_state_present=np.zeros(0, np.uint8))
-    for f in fields(BodyStateArrays):
-        if f.name not in arrays:
-            arrays[f.name] = getattr(body, f.name, 0)
-    command = BodyCmd(tuple(BodyJointCmd(.1, 0., 0., 20., 1.) for _ in range(31)),
-                      runtime_id=11, control_id=13, session_id=2, sequence=3)
-    return command, body, BodyStateArrays(**arrays)
+    motor_count = 30
+    virtual_count = 31
+    runtime_id = 11
+    zero = (0., 0., 0.)
+    imu = BodyImuStateT(
+        quaternion=(1., 0., 0., 0.), gyroscope=zero,
+        accelerometer=(0., 0., 9.81), rpy=zero, highGAccelerometer=zero,
+        location=BodyImuLocation.HIP, status=BodySampleStatus.OK,
+        highGStatus=BodySampleStatus.UNCONFIGURED,
+    )
+    wire_state = BodyStateT(
+        protocolVersion=BODY_STATE_PROTOCOL_VERSION, stateId=17, runtimeId=runtime_id,
+        motorJoints=[MotorJointStateT(q=.1, dq=.2, tauEst=.3,
+                                     sampleStatus=BodySampleStatus.OK)] * motor_count,
+        virtualJoints=[VirtualJointStateT(q=.1, dq=.2, tauEst=.3)] * virtual_count,
+        virtualJointValidMask=(1 << virtual_count) - 1, imuStates=[imu],
+    )
+    builder = flatbuffers.Builder(1)
+    builder.Finish(wire_state.Pack(builder))
+    arrays = decode_body_state_arrays(bytes(builder.Output()))
+    command = BodyCmd(tuple(JointCmd(.1, 0., 0., 20., 1.) for _ in range(virtual_count)),
+                      runtime_id=runtime_id, control_id=13, session_id=2, sequence=3)
+    return command, arrays.body_state(), arrays
 
 
 def main():

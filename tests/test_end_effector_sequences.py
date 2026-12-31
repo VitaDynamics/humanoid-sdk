@@ -60,7 +60,7 @@ class RobotProducedEndEffectorSequenceTest(unittest.TestCase):
         payload = (self.root/name).read_bytes()  # No fallback or Python re-encoding.
         self.assertTrue(payload)
         decoder, callback = self.node.subscriptions[
-            '/sdk/foot_humanoid/end_effector/' + client.side + '/' + kind]
+            '/end_effector/' + client.side + '/' + kind]
         view = decoder(payload)
         with self.node.registration(client.side, 'touch',
                                     required=kind == 'info' and view.TouchAvailable()):
@@ -227,7 +227,7 @@ class EndEffectorSequenceTest(unittest.TestCase):
                 clock = FakeClock()
                 c = RecordingController(clock)
                 self.addCleanup(c.close)
-                reply = robot_info_reply()
+                reply = robot_info_reply(compact=False)
                 c.transport.get_robot_info = lambda timeout: replace(
                     reply, runtime_id=100, info=replace(reply.info, body=body_info()))
                 endpoints = [Endpoint(c, side, inhibited=reject) for side in
@@ -261,7 +261,7 @@ class EndEffectorSequenceTest(unittest.TestCase):
                 self.assertTrue(body)
                 keys = [CommandKey(value.session_id, value.sequence) for value in body]
                 for command in body:
-                    self.assertEqual(command.protocol_version, 3)
+                    self.assertEqual(command.protocol_version, 6)
                     self.assertEqual(len(command.joints), 31)
                     self.assertFalse(hasattr(command, 'cmd_id'))
                 for e in endpoints:

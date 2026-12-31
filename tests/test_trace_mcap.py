@@ -9,10 +9,10 @@ import unittest
 
 import flatbuffers
 from mcap.writer import Writer, CompressionType
-from locomotion_aorta import BodyCmdAction, BodyJointCmd
+from locomotion_aorta import BodyCmdAction, JointCmd, JointSpace
 from locomotion_aorta.trace import Session, Kind, Outcome
 from locomotion_aorta.trace.report import generate_report
-from test_body_codec import make_command, make_state, encode, module
+from wire_body_fixtures import make_command, make_state, encode, module
 
 
 class TraceMcapTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class TraceMcapTests(unittest.TestCase):
             writer.start()
             schema = writer.register_schema(meta.ROOT_TYPE_NAME, 'flatbuffer',
                 meta.SCHEMA_BFBS + (b'bad' if bad_schema else b''))
-            channel = writer.register_channel('/sdk/foot_humanoid/' + stem, 'flatbuffer', schema)
+            channel = writer.register_channel('/' + stem, 'flatbuffer', schema)
             command = make_command()
             if bad_runtime:
                 command = replace(command, runtime_id=12)
@@ -61,7 +61,7 @@ class TraceMcapTests(unittest.TestCase):
         self.assertEqual((rows[0]['log_time_us'], rows[0]['publish_time_us']), ('9000', '8000'))
         self.assertTrue(integrity['sources'][0]['complete'])
 
-    def test_body_cmd_versions_preserve_raw_coordinates_and_key_sighting(self):
+    def test_body_cmd_spaces_preserve_raw_coordinates_and_key_sighting(self):
         ankle_values = {
             4: (0., -.5, 1.25, 8., .25),
             5: (-.125, .75, -1.5, 4., .5),
@@ -71,15 +71,15 @@ class TraceMcapTests(unittest.TestCase):
         original = make_command()
         joints = list(original.joints)
         for axis, values in ankle_values.items():
-            joints[axis] = BodyJointCmd(*values)
-        for version in (3, 4):
-            with self.subTest(version=version):
-                command = replace(original, joints=tuple(joints), protocol_version=version)
+            joints[axis] = JointCmd(*values)
+        for count, space, label in ((31, JointSpace.VIRTUAL, "VIRTUAL"), (30, JointSpace.MOTOR, "MOTOR")):
+            with self.subTest(space=space):
+                command = replace(original, joints=tuple(joints[:count]), joint_space=space)
                 payload = encode(command)
                 view = module('BodyCmd').BodyCmd.GetRootAs(payload)
-                self.assertEqual(view.ProtocolVersion(), version)
+                self.assertEqual(view.ProtocolVersion(), 6)
                 self.assertEqual(view.Action(), BodyCmdAction.EXTERNAL)
-                name = f'body-cmd-v{version}'
+                name = f'body-cmd-{label}'
                 rows, integrity = self.analyze(report_name=name, payload=payload)
                 self.assertEqual(rows[0]['decode_status'], 'DECODED')
                 self.assertEqual(rows[0]['association'], 'COMMAND_KEY_OBSERVED_IN_MCAP')
@@ -87,26 +87,24 @@ class TraceMcapTests(unittest.TestCase):
                 self.assertTrue(integrity['sources'][0]['complete'])
                 event = json.loads((self.root / name / 'mcap-events.jsonl').read_text())
                 data = event['payload']
-                self.assertEqual(data['protocol_version'], version)
+                self.assertEqual(data['protocol_version'], 6)
+                self.assertEqual(data['joint_space'], space)
                 self.assertEqual(data['action'], BodyCmdAction.EXTERNAL)
                 self.assertEqual((data['runtime_id'], data['control_id'], data['session_id'],
                                   data['command_sequence']), (11, 13, 42, 7))
-                self.assertEqual(len(data['joints']), 31)
+                self.assertEqual(len(data['joints']), count)
                 for actual, expected in zip(data['joints'], command.joints):
                     self.assertEqual(tuple(actual[key] for key in ('q', 'dq', 'tau', 'kp', 'kd')),
                                      (expected.q, expected.dq, expected.tau, expected.kp, expected.kd))
 
-    def test_unknown_body_cmd_version_and_non_external_v4_are_invalid(self):
+    def test_old_and_unknown_body_cmd_versions_are_invalid(self):
         original = make_command()
         cases = [(f'version-{version}', replace(original, protocol_version=version),
-                  'protocol version mismatch') for version in (0, 2, 5, 0xffffffff)]
-        cases += [(f'action-{action}', replace(original, protocol_version=4, action=action),
-                   'requires EXTERNAL')
-                  for action in (BodyCmdAction.HUMANOID_TRACKING, BodyCmdAction.UNKNOWN)]
+                  'protocol version mismatch') for version in (0, 2, 3, 4, 5, 0xffffffff)]
         for name, command, reason in cases:
             with self.subTest(name=name):
                 # Official generated builders encode untrusted input rejected by the SDK sender.
-                payload = encode(command, generated=True)
+                payload = encode(command)
                 view = module('BodyCmd').BodyCmd.GetRootAs(payload)
                 self.assertEqual(view.ProtocolVersion(), command.protocol_version)
                 self.assertEqual(view.Action(), command.action)
@@ -119,17 +117,17 @@ class TraceMcapTests(unittest.TestCase):
                 event = json.loads((self.root / name / 'mcap-events.jsonl').read_text())
                 self.assertIsNone(event['payload'])
 
-    def test_body_state_remains_version3_only(self):
+    def test_body_state_is_version4_only(self):
         state, _ = make_state()
-        rows, _ = self.analyze(report_name='body-state-v3', payload=state, stem='body_state')
+        rows, _ = self.analyze(report_name='body-state-v4', payload=state, stem='body_state')
         self.assertEqual(rows[0]['decode_status'], 'DECODED')
         self.assertEqual(rows[0]['command_row'], '')
         builder = flatbuffers.Builder(1)
         wire = module('BodyState')
         wire.BodyStateStart(builder)
-        wire.BodyStateAddProtocolVersion(builder, 4)
+        wire.BodyStateAddProtocolVersion(builder, 3)
         builder.Finish(wire.BodyStateEnd(builder))
-        rows, _ = self.analyze(report_name='body-state-v4', payload=bytes(builder.Output()),
+        rows, _ = self.analyze(report_name='body-state-v3', payload=bytes(builder.Output()),
                                stem='body_state')
         self.assertEqual(rows[0]['decode_status'], 'INVALID')
         self.assertIn('protocol version mismatch', rows[0]['reason'])

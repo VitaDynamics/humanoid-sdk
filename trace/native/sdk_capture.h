@@ -141,7 +141,8 @@ public:
         throw py::value_error("trace vector requires a contiguous float32/64 buffer with at most 8192 values");
       const auto id = Identity(), stamp = NowUs();
       if (!id) return 0;
-      for (size_t offset = 0; offset == 0 || offset < size_t(b.size); offset += kValues) {
+      constexpr size_t kModelChunkValues = 256;
+      for (size_t offset = 0; offset == 0 || offset < size_t(b.size); offset += kModelChunkValues) {
         auto r = Event(16, stage, 0, 1);
         Context(r);
         r.timestamp_us = stamp;
@@ -151,7 +152,7 @@ public:
         r.ids[11] = reference;
         Integer(r, offset);
         Integer(r, b.size);
-        const auto n = std::min(kValues, size_t(b.size)-offset);
+        const auto n = std::min(kModelChunkValues, size_t(b.size)-offset);
         for (size_t i = 0; i < n; ++i) {
           double value;
           if (f32) {
@@ -663,7 +664,7 @@ private:
     if (!targets.is_none())
       for (auto name : targets) {
         const auto index = indices[name].cast<uint64_t>();
-        if (index >= 31)
+        if (index >= locomotion_trace::kMaxBodyJoints)
           throw py::value_error("invalid target index");
         slots |= uint64_t(1) << index;
       }
@@ -678,16 +679,16 @@ private:
     r.ids[9] = U(command, "sequence");
     r.ids[10] = U(command, "input_state_id");
     const auto joints = command.attr("joints");
-    if (py::len(joints) != 31)
-      throw py::value_error("Body trace requires 31 slots");
-    Integer(r, 31);
+    Integer(r, py::len(joints));
     Integer(r, U(command, "protocol_version"));
+    Integer(r, U(command, "joint_space"));
+    Integer(r, U(command, "infer_duration_us"));
     BodyScope(r, required, targets, indices);
     for (const char *field : {"q", "dq", "tau", "kp", "kd"})
       for (auto joint : joints)
         Number(r, joint.attr(field));
     for (const char *field : {"ts_client_created_us", "ts_client_send_us",
-                              "input_state_ts_real_us"})
+                              "input_state_ts_us"})
       Time(r, U(command, field));
   }
   template <class T>
@@ -707,7 +708,7 @@ private:
     if (!PyObject_CheckBuffer(column.ptr()))
       return false;
     const auto b = py::buffer(column).request();
-    if (b.ndim != 1 || b.size != 31 || b.strides[0] != b.itemsize)
+    if (b.ndim != 1 || b.strides[0] != b.itemsize)
       return false;
     if (b.format == py::format_descriptor<double>::format() &&
         b.itemsize == sizeof(double))
@@ -729,20 +730,53 @@ private:
     // Non-native endian prefixes deliberately take the numeric fallback.
     return b.itemsize == 8 && (b.format == "Q" || b.format == "L");
   }
-  static bool StampBuffer(Record &r, py::object stamps) {
-    if (!PyObject_CheckBuffer(stamps.ptr()))
-      return false;
-    const auto b = py::buffer(stamps).request();
-    if (b.ndim != 2 || b.shape[0] != 31 || b.shape[1] != 3 ||
-        b.strides[0] != 24 || b.strides[1] != 8 || !U64Buffer(b))
-      return false;
-    const auto *data = static_cast<const char *>(b.ptr);
-    for (size_t i = 0; i < 93; ++i) {
-      uint64_t value;
-      std::memcpy(&value, data + i * 8, 8);
-      Time(r, value);
+  static void BodyColumn(Record& r, py::handle subject, const std::string& name,
+                         const char* joints, const char* key) {
+    const std::string column_name = name + key;
+    if (py::hasattr(subject, column_name.c_str())) {
+      const auto column = subject.attr(column_name.c_str()).cast<py::object>();
+      if (!BufferColumn(r, column))
+        for (auto value : column) Number(r, value);
+      return;
     }
-    return true;
+    for (auto joint : subject.attr(joints)) Number(r, joint.attr(key));
+  }
+  static size_t JointCount(py::handle subject, const char* column, const char* joints) {
+    return py::len(subject.attr(py::hasattr(subject, column) ? column : joints));
+  }
+  static py::buffer_info DeltaColumn(py::handle value, size_t count) {
+    auto info = py::reinterpret_borrow<py::buffer>(value).request();
+    if (info.ndim != 1 || info.size != static_cast<py::ssize_t>(count) ||
+        info.itemsize != sizeof(int32_t) || info.strides[0] != sizeof(int32_t) ||
+        info.format != py::format_descriptor<int32_t>::format())
+      throw py::value_error("invalid motor delta array");
+    return info;
+  }
+  static int32_t DeltaAt(const py::buffer_info& buffer, size_t index) {
+    int32_t value;
+    std::memcpy(&value, static_cast<const char*>(buffer.ptr) + index * sizeof(value), sizeof(value));
+    return value;
+  }
+  static void MotorTimes(Record& r, py::handle subject) {
+    const auto real = U(subject, "ts_state_real_us");
+    const auto hw = U(subject, "ts_hw_base_us");
+    if (py::hasattr(subject, "motor_dt_acquired_hw_us")) {
+      const auto count = py::len(subject.attr("motor_q"));
+      const auto acquired = DeltaColumn(subject.attr("motor_dt_acquired_hw_us"), count);
+      const auto ingested = DeltaColumn(subject.attr("motor_dt_ingested_us"), count);
+      const auto assembled = DeltaColumn(subject.attr("motor_dt_assembled_us"), count);
+      for (size_t i = 0; i < count; ++i) {
+        Time(r, locomotion_trace::BodyTimestamp(hw, DeltaAt(acquired, i)));
+        Time(r, locomotion_trace::BodyTimestamp(real, DeltaAt(ingested, i)));
+        Time(r, locomotion_trace::BodyTimestamp(real, DeltaAt(assembled, i)));
+      }
+      return;
+    }
+    for (auto joint : subject.attr("motor_joints")) {
+      Time(r, joint.attr("ts_acquired_hw_us")(hw).cast<uint64_t>());
+      Time(r, joint.attr("ts_ingested_us")(real).cast<uint64_t>());
+      Time(r, joint.attr("ts_assembled_us")(real).cast<uint64_t>());
+    }
   }
   void BodyState(Record &r, py::handle subject) {
     if (Link(r, subject, 5)) {
@@ -757,45 +791,25 @@ private:
     r.ids[8] = U(subject, "applied_session_id");
     r.ids[9] = U(subject, "applied_sequence");
     r.ids[10] = U(subject, "state_id");
-    Integer(r, 31);
-    Integer(r, U(subject, "applied_key_valid"));
-    Integer(r, U(subject, "association_source_type"));
-    for (const char *field : {"q", "dq", "tau_est", "error_code"}) {
-      if (py::hasattr(subject, field) && !subject.attr(field).is_none()) {
-        const auto column = subject.attr(field).cast<py::object>();
-        if (py::len(column) != 31)
-          throw py::value_error("Body trace requires 31 slots");
-        if (!BufferColumn(r, column))
-          for (auto value : column)
-            Number(r, value);
-      } else {
-        const auto joints = subject.attr("joints");
-        if (py::len(joints) != 31)
-          throw py::value_error("Body trace requires 31 slots");
-        for (auto joint : joints)
-          Number(r, joint.attr(field));
-      }
-    }
-    for (const char *field :
-         {"ts_state_real_us", "ts_state_pub_us", "ts_consumed_us",
-          "ts_control_us", "ts_first_output_us"})
+    Integer(r, JointCount(subject, "motor_q", "motor_joints"));
+    Integer(r, JointCount(subject, "virtual_q", "virtual_joints"));
+    Integer(r, U(subject, "applied_policy_id"));
+    Integer(r, U(subject, "applied_input_state_id"));
+    Integer(r, static_cast<uint32_t>(subject.attr("applied_policy_stage_dt_us").cast<int32_t>()));
+    Integer(r, U(subject, "applied_infer_duration_us"));
+    Integer(r, U(subject, "virtual_joint_valid_mask"));
+    for (const char* field : {"q", "dq", "tau_est", "error_code"})
+      BodyColumn(r, subject, "motor_", "motor_joints", field);
+    for (const char* field : {"q", "dq", "tau_est"})
+      BodyColumn(r, subject, "virtual_", "virtual_joints", field);
+    for (const char* field : {"ts_state_real_us", "ts_state_pub_us", "ts_consumed_us",
+                             "ts_hw_base_us", "ts_first_output_us"})
       Time(r, U(subject, field));
-    for (const char *field : {"received_monotonic_ns", "received_realtime_ns",
-                              "pull_context_receive_stamp_ns"})
+    for (const char* field : {"received_monotonic_ns", "received_realtime_ns",
+                             "pull_context_receive_stamp_ns"})
       Time(r, OptionalU(subject, field) / 1000);
-    if (py::hasattr(subject, "joint_stamps_us") &&
-        !subject.attr("joint_stamps_us").is_none()) {
-      const auto stamps = subject.attr("joint_stamps_us").cast<py::object>();
-      if (!StampBuffer(r, stamps))
-        for (auto row : stamps)
-          for (auto value : row)
-            Time(r, value.cast<uint64_t>());
-    } else
-      for (auto joint : subject.attr("joints")) {
-        for (const char *field :
-             {"ts_acquired_hw_us", "ts_ingested_us", "ts_assembled_us"})
-          Time(r, U(joint, field));
-      }
+    Time(r, U(subject, "applied_input_state_ts_us"));
+    MotorTimes(r, subject);
   }
   static void EECommand(Record &r, py::handle subject) {
     CommandKey(r, subject);

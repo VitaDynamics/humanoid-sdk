@@ -97,7 +97,7 @@ class TraceReportTests(unittest.TestCase):
                            stream=1, stage=1, ids=ids, outcome=Outcome.OK)
                     p.emit(Kind.BODY_FEEDBACK, timestamp_us=150, clock=clock, stream=1, stage=2,
                            ids=(0,0,0,0,0,0,11,0,42,7,91,0), outcome=Outcome.OK,
-                           integers=array('Q',[31,1,source]), times_us=array('Q',[0,150,110,120,125,0,0,0]))
+                           integers=array('Q',[30,31,source,0,0,0,0]), times_us=array('Q',[0,150,110,120,125,0,0,0]))
                 output = self.root / f'app-report-{source}-{clock}'
                 generate_report(trace, output)
                 row, = csv.DictReader((output/'commands.csv').read_text().splitlines())
@@ -170,7 +170,7 @@ class TraceReportTests(unittest.TestCase):
                     for _ in range(2 if ambiguity == 'reference' else 1):
                         producer.emit(Kind.BODY_FEEDBACK, timestamp_us=150, stage=2, stream=1,
                                       ids=(0, 0, 0, 0, 303, 0, 11, 0, 42, 7, 91, 303),
-                                      integers=array('Q', [31, 1, 1]), outcome=Outcome.OK)
+                                      integers=array('Q', [30,31,1,0,0,0,0]), outcome=Outcome.OK)
                     producer.emit(Kind.BODY_READ, timestamp_us=160, stage=3, stream=1,
                                   ids=(0, 0, 0, 0, 304, 0, 11, 0, 42, 7, 91, 303), outcome=Outcome.OK)
                 with TraceIndex(path) as index:
@@ -207,15 +207,15 @@ class TraceReportTests(unittest.TestCase):
                 'CREATE TEMP TABLE mcap_messages(id INTEGER PRIMARY KEY, source TEXT, topic TEXT, '
                 'root TEXT, log_us TEXT, publish_us TEXT, status TEXT, reason TEXT, body TEXT)')
             rows = (
-                ('/sdk/foot_humanoid/end_effector/left/state', dict(
+                ('/end_effector/left/state', dict(
                     runtime_id=11, side=1, applied_key_valid=True,
                     association_source_type=1, applied_session_id=42,
                     applied_sequence=7, ts_first_output_us=120)),
-                ('/sdk/foot_humanoid/end_effector/right/state', dict(
+                ('/end_effector/right/state', dict(
                     runtime_id=11, side=1, applied_key_valid=True,
                     association_source_type=1, applied_session_id=42,
                     applied_sequence=7, ts_first_output_us=120)),
-                ('/sdk/foot_humanoid/end_effector/left/state', dict(
+                ('/end_effector/left/state', dict(
                     runtime_id=11, side=1, applied_key_valid=False,
                     association_source_type=0, applied_session_id=0,
                     applied_sequence=0, ts_first_output_us=0)),

@@ -131,6 +131,7 @@ class BrainCoCaptureTest(unittest.TestCase):
         builder = flatbuffers.Builder(256)
         action = builder.CreateString("PASSIVE")
         module.ControlStatusStart(builder)
+        module.ControlStatusAddProtocolVersion(builder, 5)
         module.ControlStatusAddCurrentAction(builder, action)
         module.ControlStatusAddStatusSeq(builder, 17)
         module.ControlStatusAddIngressDropCount(builder, 2)
@@ -170,23 +171,16 @@ class BrainCoCaptureTest(unittest.TestCase):
         self.assertEqual(rows[-1]["transport_loss"], "not_measured")
 
     def test_callback_capture_keeps_body_command_burst_in_order(self):
-        import flatbuffers
-        from locomotion_aorta._body_codec import create_body_cmd
-        from locomotion_aorta import BodyJointCmd
-        from lowlevel import BodyCmd
+        from dataclasses import replace
+        from wire_body_fixtures import encode, make_command
         node = self.fake_node()
         original = node.create_subscriber_typed
         def subscribe(decoder, topic, callback, **kwargs):
             original(decoder, topic, callback, **kwargs)
             if topic == capture.TOPICS['body_cmd']:
                 for sequence in range(5):
-                    builder = flatbuffers.Builder(1024)
-                    joints = create_body_cmd(builder, (BodyJointCmd(),) * 31)
-                    BodyCmd.BodyCmdStart(builder)
-                    BodyCmd.BodyCmdAddJoints(builder, joints)
-                    BodyCmd.BodyCmdAddSequence(builder, sequence)
-                    builder.Finish(BodyCmd.BodyCmdEnd(builder))
-                    callback(bytes(builder.Output()), SimpleNamespace(sequence=sequence))
+                    payload = encode(replace(make_command(), sequence=sequence))
+                    callback(payload, SimpleNamespace(sequence=sequence))
         node.create_subscriber_typed = subscribe
         output = self.path / 'burst'
         capture.capture_live(output, metadata(), .04, node_factory=lambda *a: node,
@@ -240,7 +234,7 @@ class BrainCoCaptureTest(unittest.TestCase):
             writer = Writer(stream, compression=CompressionType.NONE, enable_data_crcs=True)
             writer.start()
             schema = writer.register_schema(root, encoding, SCHEMA_BFBS if schema_data is None else schema_data)
-            channel = writer.register_channel("aorta/default/pub/sdk/foot_humanoid/end_effector/left/touch", "flatbuffer", schema)
+            channel = writer.register_channel("aorta/default/pub/end_effector/left/touch", "flatbuffer", schema)
             for side in (1, 2):
                 writer.add_message(channel, side * 1000, touch_payload(1), side * 1000, side)
             writer.finish()
@@ -250,7 +244,7 @@ class BrainCoCaptureTest(unittest.TestCase):
         meta = metadata()
         meta["schema_sha256"] = capture.binding_schema_hash('left_ee_touch')
         return capture.export_mcap(source, self.path / "export", meta,
-            {"aorta/default/pub/sdk/foot_humanoid/end_effector/left/touch": "left_ee_touch"},
+            {"aorta/default/pub/end_effector/left/touch": "left_ee_touch"},
             {"left_ee_touch": meta["schema_sha256"]}, **kwargs)
 
     def test_mcap_export_uses_exact_topic_hash_and_retains_source_hash(self):
@@ -298,7 +292,7 @@ class BrainCoCaptureTest(unittest.TestCase):
         meta['schema_sha256'] = hashlib.sha256(stale).hexdigest()
         with patch.object(capture, 'decode') as decode, self.assertRaisesRegex(ValueError, 'loaded binding'):
             capture.export_mcap(source, self.path / 'export', meta,
-                {'aorta/default/pub/sdk/foot_humanoid/end_effector/left/touch': 'left_ee_touch'},
+                {'aorta/default/pub/end_effector/left/touch': 'left_ee_touch'},
                 {'left_ee_touch': meta['schema_sha256']})
         decode.assert_not_called()
         self.assertFalse((self.path / 'export').exists())
@@ -355,21 +349,21 @@ class BrainCoCaptureTest(unittest.TestCase):
 
 class PublicBodyCaptureTest(unittest.TestCase):
     def test_current_body_state_keeps_slot_order_errors_and_nonfinite_null(self):
-        from test_body_codec import make_state
+        from wire_body_fixtures import make_state
         data, _ = make_state()
         row = capture.decode('body_state',data,capture.load_bindings())
-        self.assertEqual(len(row['joints']),31)
-        self.assertNotIn('status',row['joints'][14])
-        self.assertNotIn('body_index',row['joints'][14])
-        self.assertIsNone(row['joints'][14]['q'])
-        self.assertEqual(row['joints'][14]['error_code'],0)
-        self.assertNotIn('valid_fields',row['joints'][14])
-        self.assertNotIn('populated',row['joints'][14])
+        self.assertEqual(len(row['motor_joints']),31)
+        self.assertNotIn('status',row['motor_joints'][14])
+        self.assertNotIn('body_index',row['motor_joints'][14])
+        self.assertIsNone(row['motor_joints'][14]['q'])
+        self.assertEqual(row['motor_joints'][14]['error_code'],0)
+        self.assertNotIn('valid_fields',row['motor_joints'][14])
+        self.assertNotIn('populated',row['motor_joints'][14])
         self.assertTrue(row['nonfinite_feedback'])
         self.assertEqual(row['ts_state_real_us'],1_234_567)
 
     def test_current_command_keeps_action_and_body_causality_without_mode(self):
-        from test_body_codec import make_command, encode
+        from wire_body_fixtures import make_command, encode
         from locomotion_aorta import BodyCmdAction
         row=capture.decode('body_cmd',encode(make_command()),capture.load_bindings())
         self.assertNotIn('cmd_id', row)

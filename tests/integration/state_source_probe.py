@@ -16,9 +16,7 @@ sys.path[:0]=[str(ROOT/'tests'),str(ROOT/'benchmarks/latency')]
 def publisher(directory,session):
     import aorta,body_state_schema_meta,get_robot_info_schema_meta
     from decode_fixtures import state_object,pack_state
-    from lowlevel.BodyInfo import BodyInfoT
-    from lowlevel.BodyJointCapability import BodyJointCapabilityT
-    from lowlevel.BodyMotorIdentity import BodyMotorIdentityT
+    from wire_body_fixtures import wire_body_info
     from lowlevel.ee.EndEffectorCapability import EndEffectorCapabilityT
     from lowlevel.RobotInfo import RobotInfoT
     from aorta.services.humanoid_locomotion.GetRobotInfoRequest import GetRobotInfoRequest
@@ -28,18 +26,12 @@ def publisher(directory,session):
     node=aorta.Node('decode-source-probe-publisher','default')
     rows=[]
     try:
-        body=BodyInfoT(rosterVersion=1,slotCount=31,
-            jointNames=[f'mock_joint_{j}' for j in range(31)],
-            joints=[BodyJointCapabilityT(bodyIndex=j,slotRole=1,isMock=(j==14),
-                supportedFields=0 if j==14 else 31,validLimits=0 if j==14 else 31,
-                qMin=-3.,qMax=3.,dqMin=-10.,dqMax=10.,tauMin=-20.,tauMax=20.,
-                kpMin=0.,kpMax=200.,kdMin=0.,kdMax=10.) for j in range(31)],
-            motorIdentities=[BodyMotorIdentityT(bus='mock_can',nodeId=j+1,present=(j!=14)) for j in range(31)])
-        info=RobotInfoT(protocolVersion=2,tsInfoUs=time.time_ns()//1000,body=body,
+        body=wire_body_info()
+        info=RobotInfoT(protocolVersion=3,tsInfoUs=time.time_ns()//1000,body=body,
             endEffectors=[EndEffectorCapabilityT(side=side,isMock=True,ready=False,
                 status=3,reason='synthetic endpoint not configured') for side in (1,2)])
         service=node.create_service_typed_view(GetRobotInfoRequest.GetRootAs,
-            f'/sdk/foot_humanoid/get_robot_info',
+            f'/get_robot_info',
             lambda _request,responder:responder.reply(
                 lambda builder,_header:GetRobotInfoResponseT(status=0,info=info,runtimeId=runtime).Pack(builder)),
             options=ServiceOptions(
@@ -57,6 +49,8 @@ def publisher(directory,session):
             obj=state_object(applied=True)
             obj.runtimeId=runtime
             obj.stateId=state_id
+            obj.motorJoints=[motor for joint, motor in zip(body.virtualJoints, obj.motorJoints)
+                             if not joint.isMock]
             payload=pack_state(obj)
             before=time.time_ns()
             pub.publish_bytes(payload)
@@ -147,7 +141,10 @@ def run(output, *, pull=False):
                 waiting.join(5)
                 assert not waiting.is_alive() and 'error' in close_wait, close_wait
             source.close()
-            assert snapshot.body_state().joints[30].q==30.125
+            body = snapshot.body_state()
+            assert len(body.motor_joints) == len(discovery.info.body.motor_joints) == 30
+            assert len(body.virtual_joints) == len(discovery.info.body.virtual_joints) == 31
+            assert body.motor_joints[-1].q == 30.125
             sent=json.loads((directory/'publisher.json').read_text())
             assert len(sent)==len(rows)==3
             for a,b in zip(sent,rows):

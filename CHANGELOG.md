@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0rc1 — compact Body protocol
+
+- Pin official `vbot-humanoid-msgs==0.2.0` with Aorta 2026.11.23 (ABI 15).
+- Switch to BodyState v4, BodyCmd v6, RobotInfo v3 and Control v5 on prefix-free endpoints.
+- Negotiate virtual or motor joint space at control entry and check command length against the discovered roster.
+- Expose separate motor/virtual feedback, the virtual validity mask and flattened IMU records.
+- Stamp BodyCmd creation and send times in Unix microseconds. End-effector payloads keep their existing schema.
+
 ## 1.0.4rc1 — controlled six-axis current and end-effector range handling
 
 - Pin official humanoid messages 0.1.10 with Aorta 2026.11.23 (ABI 15).

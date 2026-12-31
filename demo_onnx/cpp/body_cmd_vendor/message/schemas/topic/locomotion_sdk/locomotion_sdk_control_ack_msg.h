@@ -48,6 +48,7 @@ struct ControlAckMsg {
   std::optional<std::uint64_t> control_id;
   std::optional<std::uint64_t> runtime_id;
   std::optional<std::uint64_t> client_id;
+  std::optional<::lowlevel::JointSpace> joint_space;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_LOCOMOTION_SDK_CONTROLACKMSG_DEFINED
 
@@ -62,6 +63,7 @@ struct ControlRequestMsg {
   std::optional<std::uint64_t> control_id;
   std::optional<std::uint64_t> runtime_id;
   std::optional<std::uint64_t> layout_fingerprint;
+  std::optional<::lowlevel::JointSpace> joint_space;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_LOCOMOTION_SDK_CONTROLREQUESTMSG_DEFINED
 
@@ -179,6 +181,9 @@ inline flatbuffers::Offset<locomotion_sdk::ControlAck> BuildControlAckTyped(
   if (msg.client_id.has_value()) {
     root_builder.add_client_id(msg.client_id.value());
   }
+  if (msg.joint_space.has_value()) {
+    root_builder.add_joint_space(msg.joint_space.value());
+  }
   return root_builder.Finish();
 }
 
@@ -221,6 +226,9 @@ inline flatbuffers::Offset<locomotion_sdk::ControlRequest> BuildControlRequestTy
   }
   if (msg.layout_fingerprint.has_value()) {
     root_builder.add_layout_fingerprint(msg.layout_fingerprint.value());
+  }
+  if (msg.joint_space.has_value()) {
+    root_builder.add_joint_space(msg.joint_space.value());
   }
   return root_builder.Finish();
 }

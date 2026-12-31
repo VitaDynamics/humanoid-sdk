@@ -1,4 +1,5 @@
-from body_fixtures import body_array_frame, sample_motor, robot_info_reply
+from body_fixtures import joint_with_limits, named_roster
+from body_fixtures import body_array_frame, sample_motor, robot_info_reply, sample_state
 from dataclasses import replace
 import math
 import unittest
@@ -24,9 +25,9 @@ from fake_transport import FakeTransport
 from locomotion_aorta._policy_state import ASAMPLE_BODY_JOINT_NAMES, body_joint_order
 
 
-def example_robot_info_reply():
-    reply = robot_info_reply()
-    body = replace(reply.info.body, joint_names=ASAMPLE_BODY_JOINT_NAMES)
+def example_robot_info_reply(compact=False):
+    reply = robot_info_reply(compact=False)
+    body = named_roster(reply.info.body, ASAMPLE_BODY_JOINT_NAMES)
     return replace(reply, info=replace(reply.info, body=body))
 
 
@@ -35,7 +36,7 @@ class InfoDisplayTest(unittest.TestCase):
         from locomotion_aorta import EndEffectorCapability, EndEffectorInfo
         from locomotion_aorta.end_effector_types import Field, PositionDomain, TorqueDomain
         from locomotion_aorta._policy_state import format_robot_info
-        reply = example_robot_info_reply()
+        reply = example_robot_info_reply(compact=False)
         info = EndEffectorInfo(runtime_id=reply.runtime_id, layout_id=7, side=1,
             axis_names=('finger',), position_domain=(PositionDomain.TOTAL_OPENING,),
             torque_domain=(TorqueDomain.VENDOR_UNCONFIRMED,), supported_modes=(2,),
@@ -77,11 +78,11 @@ class InfoDisplayTest(unittest.TestCase):
 
     def test_real_info_reports_valid_zero_unknown_and_failure_separately(self):
         from locomotion_aorta._policy_state import format_robot_info
-        reply = example_robot_info_reply()
-        joints = list(reply.info.body.joints)
-        joints[0] = replace(joints[0], q_min=0.0, q_max=0.0)
-        joints[1] = replace(joints[1], valid_limits=joints[1].valid_limits & ~1)
-        body = replace(reply.info.body, joints=tuple(joints))
+        reply = example_robot_info_reply(compact=False)
+        joints = list(reply.info.body.virtual_joints)
+        joints[0] = joint_with_limits(joints[0], q_min=0.0, q_max=0.0)
+        joints[1] = joint_with_limits(joints[1], valid_limits=joints[1].limits.valid_limits & ~1)
+        body = replace(reply.info.body, virtual_joints=tuple(joints))
         endpoints = list(reply.info.end_effectors)
         endpoints[0] = replace(endpoints[0], is_mock=False, reason='initialization failed')
         text = format_robot_info(replace(reply, info=replace(reply.info, body=body,
@@ -93,8 +94,8 @@ class InfoDisplayTest(unittest.TestCase):
         self.assertIn('RIGHT: is_mock=True ready=False', text)
 
     def test_invalid_roster_is_rejected_before_any_table_is_emitted(self):
-        reply = example_robot_info_reply()
-        bad = replace(reply.info.body, joints=reply.info.body.joints[:-1])
+        reply = example_robot_info_reply(compact=False)
+        bad = replace(reply.info.body, virtual_joints=reply.info.body.virtual_joints[:-1])
         controller = mock.Mock()
         controller.get_robot_info.return_value = replace(reply, info=replace(reply.info, body=bad))
         emit = mock.Mock()
@@ -130,7 +131,7 @@ class RecordingController:
         self.follow_commands = follow_commands
         self.transport = FakeTransport()
         self.transport.get_robot_info = lambda timeout: replace(
-            example_robot_info_reply(), runtime_id=100)
+            example_robot_info_reply(compact=False), runtime_id=100)
         self.controller = ExternalController(
             client_id=7, _transport=self.transport, trace_output=trace_output
         )
@@ -199,12 +200,12 @@ class RecordingController:
             emitted_q = [q + self.drift_position_rad for q in emitted_q]
         self.transport.emit(
             BODY_STATE_TOPIC,
-            BodyState(
+            sample_state(
                 state_id=self.state_id,
                 runtime_id=100,
                 ts_state_real_us=int(self.clock.monotonic() * 1_000_000),
                 joints=tuple(
-                    sample_motor(q=q, dq=dq, body_index=i)
+                    sample_motor(q=q, dq=dq)
                     for i, (q, dq) in enumerate(zip(emitted_q, self.measured_dq))
                 ),
                 attitude_valid=self.attitude_valid,
@@ -242,7 +243,7 @@ class RecordingController:
                         reject_count=reject_count,
                         stamp_monotonic_ns=(
                             1_000_000_000 + self.command_count
-                        ),
+                        ), active_joint_space=1
                     ),
                 )
             return
@@ -283,7 +284,7 @@ class RecordingController:
                     control_id=13,
                     runtime_id=100,
                     generation=17,
-                    stamp_monotonic_ns=1_000_000_000,
+                    stamp_monotonic_ns=1_000_000_000, active_joint_space=1
                 ),
             )
         elif message.operation == ControlOperation.CANCEL:
@@ -308,7 +309,7 @@ class RecordingController:
                     client_id=9,
                     control_id=13,
                     runtime_id=100,
-                    stamp_monotonic_ns=2_000_000_000,
+                    stamp_monotonic_ns=2_000_000_000, active_joint_space=1
                 ),
             )
 
@@ -326,8 +327,8 @@ class FakeClock:
 
 class ExamplesSmokeTest(unittest.TestCase):
     def test_body_state_example_prints_snapshot_without_entering_external(self):
-        state = BodyState(state_id=8, ts_state_real_us=0, attitude_valid=True,
-                          joints=tuple(sample_motor(q=0.1, dq=0.0, body_index=i)
+        state = sample_state(state_id=8, ts_state_real_us=0, attitude_valid=True,
+                          joints=tuple(sample_motor(q=0.1, dq=0.0)
                                        for i in range(31)))
         source = SimpleNamespace(wait_state=mock.Mock(return_value=body_array_frame(state)))
         output: list[str] = []
@@ -370,59 +371,59 @@ class ExamplesSmokeTest(unittest.TestCase):
         from dataclasses import replace
         motors = [sample_motor() for _ in range(31)]
         motors[14] = sample_motor(q=math.nan, dq=math.inf)
-        state = BodyState(1, tuple(motors), attitude_valid=True)
-        info = example_robot_info_reply().info.body
+        state = sample_state(1, tuple(motors), attitude_valid=True)
+        info = example_robot_info_reply(compact=False).info.body
         external_control._validate_body_state(body_array_frame(state), body_info=info, require_stationary=True)
         for error in (3, 20, 255):
             motors[0] = replace(motors[0], error_code=error)
             with self.subTest(error=error), self.assertRaisesRegex(RuntimeError, f'error_code={error}'):
-                external_control._validate_body_state(body_array_frame(replace(state, joints=tuple(motors))),
+                external_control._validate_body_state(body_array_frame(replace(state, motor_joints=tuple(motors))),
                                                       body_info=info, require_stationary=False)
 
     def test_profile_rejects_mock_target_and_keeps_non_target_readonly(self):
-        info = example_robot_info_reply().info.body
+        info = example_robot_info_reply(compact=False).info.body
         slots = external_control._body_target_slots(info)
         self.assertEqual(len(slots), 30)
         self.assertNotIn(14, slots)
-        self.assertTrue(info.joints[14].is_mock)
-        joints = list(info.joints)
+        self.assertTrue(info.virtual_joints[14].is_mock)
+        joints = list(info.virtual_joints)
         joints[0] = replace(joints[0], is_mock=True)
-        self.assertNotEqual(joints[0].supported_fields, 0)
+        self.assertNotEqual(joints[0].limits.supported_fields, 0)
         with self.assertRaisesRegex(ValueError, 'policy joints are unavailable'):
-            external_control._body_target_slots(replace(info, joints=tuple(joints)))
+            external_control._body_target_slots(replace(info, virtual_joints=tuple(joints)))
         with mock.patch('locomotion_aorta._policy_state.body_joint_order',
                         wraps=body_joint_order) as shared_order:
             self.assertEqual(slots, external_control._body_target_slots(info))
         self.assertEqual(1, shared_order.call_count)
         required = shared_order.call_args.kwargs['required_names']
         self.assertEqual(30, len(required))
-        self.assertEqual({info.joint_names[i] for i in slots}, set(required))
-        missing = replace(info, joint_names=tuple('missing_joint' if i == 0 else name
-                                                 for i, name in enumerate(info.joint_names)))
+        self.assertEqual({info.virtual_joint_names[i] for i in slots}, set(required))
+        missing = named_roster(info, tuple('missing_joint' if i == 0 else name
+                                                 for i, name in enumerate(info.virtual_joint_names)))
         with self.assertRaisesRegex(ValueError, 'full 30-joint'):
             external_control._body_target_slots(missing)
-        unavailable = list(info.joints)
-        unavailable[0] = replace(unavailable[0], supported_fields=0)
+        unavailable = list(info.virtual_joints)
+        unavailable[0] = joint_with_limits(unavailable[0], supported_fields=0)
         with self.assertRaisesRegex(ValueError, 'position capability unavailable'):
-            external_control._body_target_slots(replace(info, joints=tuple(unavailable)))
-        bad_zero = list(info.joints)
-        bad_zero[0] = replace(bad_zero[0], q_min=1.0, q_max=2.0)
+            external_control._body_target_slots(replace(info, virtual_joints=tuple(unavailable)))
+        bad_zero = list(info.virtual_joints)
+        bad_zero[0] = joint_with_limits(bad_zero[0], q_min=1.0, q_max=2.0)
         with self.assertRaisesRegex(ValueError, 'zero outside position limit'):
-            external_control._body_target_slots(replace(info, joints=tuple(bad_zero)), require_zero=True)
+            external_control._body_target_slots(replace(info, virtual_joints=tuple(bad_zero)), require_zero=True)
         self.assertEqual(slots, external_control._body_target_slots(
-            replace(info, joints=tuple(bad_zero))))
-        state = BodyState(1, tuple(sample_motor() for _ in range(31)), attitude_valid=True)
+            replace(info, virtual_joints=tuple(bad_zero))))
+        state = sample_state(1, tuple(sample_motor() for _ in range(31)), attitude_valid=True)
         with self.assertRaisesRegex(ValueError, 'no target slots'):
             external_control._validate_body_state(body_array_frame(state), body_info=info,
                                                   require_stationary=True, target_slots=())
 
     def test_body_joint_order_does_not_require_position_limits(self):
-        info = example_robot_info_reply().info.body
-        joint = replace(info.joints[0], valid_limits=info.joints[0].valid_limits & ~1,
+        info = example_robot_info_reply(compact=False).info.body
+        joint = joint_with_limits(info.virtual_joints[0], valid_limits=info.virtual_joints[0].limits.valid_limits & ~1,
                         q_min=math.nan, q_max=math.nan)
-        info = replace(info, joints=(joint,) + info.joints[1:])
-        self.assertEqual(body_joint_order(info, required_names=(info.joint_names[0],)),
-                         info.joint_names)
+        info = replace(info, virtual_joints=(joint,) + info.virtual_joints[1:])
+        self.assertEqual(body_joint_order(info, required_names=(info.virtual_joint_names[0],)),
+                         info.virtual_joint_names)
 
     def test_external_example_runs_full_body_round_trip_and_enters_passive(self):
         clock = FakeClock()
@@ -812,10 +813,10 @@ class ExamplesSmokeTest(unittest.TestCase):
                 sleep_with_feedback(0)
                 harness.get_robot_info(.1)
                 state = external_control._wait_for_stationary_body_state(
-                    harness, body_info=example_robot_info_reply().info.body, timeout=5.0, sleep=sleep_with_feedback,
+                    harness, body_info=example_robot_info_reply(compact=False).info.body, timeout=5.0, sleep=sleep_with_feedback,
                     monotonic=clock.monotonic,
                 )
-                self.assertEqual(state.joints[26].dq, 0.0)
+                self.assertEqual(state.virtual_joints[26].dq, 0.0)
                 self.assertGreaterEqual(clock.now + 1e-12, earliest_finish)
                 self.assertLess(clock.now, earliest_finish + 0.06)
                 self.assertNotIn("enter_external", harness.calls)
@@ -851,8 +852,8 @@ class ExamplesSmokeTest(unittest.TestCase):
                     # Exercise the preflight's own malformed-array defense;
                     # the actual controller correctly drops bad wire shapes.
                     harness.wait_state = mock.Mock(return_value=SimpleNamespace(
-                        attitude_valid=True, q=tuple(harness.measured_q),
-                        dq=tuple(harness.measured_dq), error_code=(0,) * 31))
+                        hip_attitude_valid=True, virtual_q=tuple(harness.measured_q),
+                        virtual_dq=tuple(harness.measured_dq), motor_error_code=(0,) * 31))
 
                 with self.assertRaisesRegex(RuntimeError, error):
                     external_control.run(

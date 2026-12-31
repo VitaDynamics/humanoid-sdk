@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .body_types import BodyCmd, BodyJointCmd
+from .body_types import BodyCmd, JointCmd
 
 CONTRACT_KEY = 'groot_wbc.tracking_contract.v1'
 REF_DT = 0.02
@@ -266,29 +266,32 @@ class WbcTrackingPolicy:
 
     def state(self, state):
         from .state_arrays import BodyStateArrays
+        from .body_types import BODY_SLOTS
         if isinstance(state, BodyStateArrays):
-            if len(state.q) != 31 or not state.attitude_valid:
-                raise ValueError('expected 31-slot feedback with valid HIP attitude')
+            if len(state.virtual_q) != BODY_SLOTS:
+                raise ValueError('unexpected virtual joint count')
             indices = np.flatnonzero(state.imu_location == HIP)
             if len(indices) != 1:
                 raise ValueError('one healthy HIP IMU is required; TRUNK is not a fallback')
             i = indices[0]
-            if state.imu_status[i] != SAMPLE_OK or not state.imu_state_present[i]:
+            if state.imu_status[i] != SAMPLE_OK:
                 raise ValueError('one healthy HIP IMU is required; TRUNK is not a fallback')
             quat = quaternion(state.imu_values[i, :4])
             gyro = finite(state.imu_values[i, 4:7], 'HIP gyroscope')
-            q = finite(state.q[self.mapping], 'joint position')
-            dq = finite(state.dq[self.mapping], 'joint velocity')
+            q = finite(state.virtual_q[self.mapping], 'joint position')
+            dq = finite(state.virtual_dq[self.mapping], 'joint velocity')
         else:
-            if len(state.joints) != 31 or not state.attitude_valid:
-                raise ValueError('expected 31-slot feedback with valid HIP attitude')
+            if len(state.virtual_joints) != BODY_SLOTS:
+                raise ValueError('unexpected virtual joint count')
             hip = [x for x in state.imu_states if x.location == HIP]
-            if len(hip) != 1 or hip[0].status != SAMPLE_OK or hip[0].state is None:
+            if len(hip) != 1 or hip[0].status != SAMPLE_OK:
                 raise ValueError('one healthy HIP IMU is required; TRUNK is not a fallback')
-            quat = quaternion(hip[0].state.quaternion)
-            gyro = finite(hip[0].state.gyroscope, 'HIP gyroscope')
-            q = finite([state.joints[i].q for i in self.mapping], 'joint position')
-            dq = finite([state.joints[i].dq for i in self.mapping], 'joint velocity')
+            quat = quaternion(hip[0].quaternion)
+            gyro = finite(hip[0].gyroscope, 'HIP gyroscope')
+            q = finite([state.virtual_joints[i].q for i in self.mapping], 'joint position')
+            dq = finite([state.virtual_joints[i].dq for i in self.mapping], 'joint velocity')
+        if any(not state.virtual_joint_valid_mask & (1 << i) for i in self.mapping):
+            raise ValueError('tracking joint feedback is invalid')
         if gyro.shape != (3,):
             raise ValueError('expected three body-frame angular velocities')
         gravity = rotation(quat).T @ [0., 0., -1.]
@@ -333,13 +336,13 @@ class WbcTrackingPolicy:
         tau = np.zeros(28)
         if self.profile['ankle_clamp_feedforward']:
             tau[self.ankles] = c.kp[self.ankles]*(raw_q[self.ankles]-target[self.ankles])
-        motors = [BodyJointCmd() for _ in range(31)]
+        motors = [JointCmd() for _ in range(31)]
         for p, slot in enumerate(self.mapping):
-            motors[slot] = BodyJointCmd(float(np.float32(target[p])), 0.,
+            motors[slot] = JointCmd(float(np.float32(target[p])), 0.,
                                        float(np.float32(tau[p])),
                                        float(np.float32(c.kp[p])), float(np.float32(c.kd[p])))
         for name, fixed in self.profile['fixed_joints'].items():
-            motors[self.order.index(name)] = BodyJointCmd(fixed['q'], 0., 0., fixed['kp'], fixed['kd'])
+            motors[self.order.index(name)] = JointCmd(fixed['q'], 0., 0., fixed['kp'], fixed['kd'])
         return BodyCmd(joints=tuple(motors), **timing), {
             'action': self.last_action.tolist(), 'raw_target': raw_q.tolist(),
             'target': target.tolist(), 'tau_ff': tau.tolist(),

@@ -14,7 +14,7 @@ from locomotion_aorta.state_arrays import decode_body_state_arrays
 from locomotion_aorta.trace import Trace, Kind, Outcome
 from locomotion_aorta.trace.reader import Reader
 from test_native_body_cmd import Publisher
-from test_body_codec import make_command, make_state
+from wire_body_fixtures import make_command, make_state
 from test_end_effector_codec import state_object, touch_object, pack
 import test_sdk_trace as sdk_cases
 
@@ -139,7 +139,7 @@ class NativeTraceHooks(unittest.TestCase):
         self.assertEqual(len(reads),2)
         self.assertEqual([r['reference_id'] for r in reads],[decoded['attempt_id']]*2)
         self.assertTrue(all(r['state_id']==state.state_id and not r['values'] for r in reads))
-        self.assertEqual(len(decoded['values']),124)
+        self.assertEqual(len(decoded['values']),217)
 
     def test_real_ort_run_is_separate_and_linked_to_outer_model_span(self):
         import numpy as np

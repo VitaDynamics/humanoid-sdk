@@ -30,12 +30,12 @@ int main() {
   assert(NextApplyTick(2000001, 2000000) == 4000000);
   assert(NextApplyTick(4000000, 2000000) == 4000000);
   Protocol p(10, 100, 50);
-  Request r{4, 1, "req", "EXTERNAL", 7, 0, 10};
+  Request r{kControlVersion, 1, "req", "EXTERNAL", 7, 0, 10};
   auto nonempty_prepare = r;
   nonempty_prepare.control_id = 1;
   assert(p.RequestControl(nonempty_prepare, 998).error == 1006);
   assert(p.status().phase == 0);
-  for (const uint32_t version : {uint32_t{4}, uint32_t{0x80000003},
+  for (const uint32_t version : {uint32_t{5}, uint32_t{0x80000003},
                                  std::numeric_limits<uint32_t>::max()}) {
     locomotion_sdk::ControlRequestT wire;
     wire.protocol_version = version;
@@ -51,13 +51,17 @@ int main() {
         builder.GetBufferPointer() + builder.GetSize());
     const auto decoded = DecodeRequest(bytes);
     assert(decoded.version == version);
-    if (version != 4) {
+    if (version != kControlVersion) {
       assert(p.RequestControl(decoded, 999).error == 1001);
       assert(p.status().phase == 0);
     }
   }
+  auto unsupported = r;
+  unsupported.joint_space = 0;
+  assert(p.RequestControl(unsupported, 999).error == kControlErrorUnsupportedJointSpace);
   auto prep = p.RequestControl(r, 1000);
   assert(prep.accepted && prep.control_id != 0 && prep.runtime == 10);
+  assert(prep.joint_space == lowlevel::JointSpace_VIRTUAL);
   auto foreign_runtime = r;
   foreign_runtime.runtime = 11;
   assert(p.RequestControl(foreign_runtime, 1000).error == 1005);
@@ -84,10 +88,19 @@ int main() {
   cmd.session = generation;
   cmd.runtime = 10; cmd.control_id = prep.control_id;
   cmd.sequence = 1;
-  cmd.input_state_real_us = 1;
+  cmd.input_state_ts_us = 1;
   cmd.kp.fill(1);
   cmd.kd.fill(1);
   auto wrong_body = cmd;
+  wrong_body.version = kBodyCmdVersion - 1;
+  assert(!p.Accept(wrong_body, 1009));
+  wrong_body = cmd;
+  wrong_body.layout_fingerprint = 0;
+  assert(!p.Accept(wrong_body, 1009));
+  wrong_body = cmd;
+  wrong_body.joint_space = lowlevel::JointSpace_MOTOR;
+  assert(!p.Accept(wrong_body, 1009));
+  wrong_body = cmd;
   wrong_body.runtime = 11;
   assert(!p.Accept(wrong_body, 1009));
   wrong_body = cmd;
@@ -131,7 +144,7 @@ int main() {
   r.control_id = 0;
   r.version = 1;
   assert(p.RequestControl(r, 1130).error == 1001);
-  r.version = 4;
+  r.version = kControlVersion;
   r.action = "OTHER";
   assert(p.RequestControl(r, 1131).error == 1003);
   r.action = "EXTERNAL";
@@ -145,7 +158,7 @@ int main() {
   auto exhausted_request = r; exhausted_request.runtime = std::numeric_limits<uint64_t>::max();
   assert(exhausted.RequestControl(exhausted_request, 1200).error == 1009);
   Protocol limits(50, 1000, 1000);
-  Request lr{4, 1, "limits", "EXTERNAL", 7, 0, 50};
+  Request lr{kControlVersion, 1, "limits", "EXTERNAL", 7, 0, 50};
   auto la = limits.RequestControl(lr, 1000);
   assert(la.accepted);
   lr.operation = 2;
@@ -155,7 +168,7 @@ int main() {
   lc.runtime = 50; lc.control_id = la.control_id;
   lc.session = limits.status().generation;
   lc.sequence = 1;
-  lc.input_state_real_us = 1;
+  lc.input_state_ts_us = 1;
   lc.dq[0] = kJointLimits.dq_max;
   lc.tau[0] = kJointLimits.tau_min;
   assert(limits.Accept(lc, 1002));
@@ -192,7 +205,7 @@ int main() {
   gripper.side = 2; gripper.device_model = 3;
   gripper.touch_available = false; gripper.observation_sources = {{2,2}};
   shared.ConfigureEE(gripper, {.02f});
-  Request owner{4, 1, "shared", "EXTERNAL", 7, 0, 100};
+  Request owner{kControlVersion, 1, "shared", "EXTERNAL", 7, 0, 100};
   auto armed = shared.RequestControl(owner, 1000);
   assert(armed.accepted);
   owner.operation = 2; owner.control_id = armed.control_id;
@@ -252,7 +265,7 @@ int main() {
   tr.side = 2;
   assert(!shared.SetTouch(tr,1019).success);
   shared.Watchdog(1101);
-  assert(shared.status().phase == 5 && !shared.output().applied_key_valid);
+  assert(shared.status().phase == 5 && !shared.output().applied_policy_id);
   // Body TIMEOUT_HOLD retains the same owner; EE-only remains possible.
   ec.key.sequence = 4;
   assert(shared.AcceptEE(ec,1102,207));
@@ -279,7 +292,7 @@ int main() {
   constexpr uint64_t kBsampleClientId = 7;
   constexpr uint64_t kStreamTimeoutNs = 100;
   constexpr uint64_t kPrepareTimeoutNs = 50;
-  constexpr uint32_t kProtocolVersion = 4;
+  constexpr uint32_t kProtocolVersion = kControlVersion;
   constexpr int kControlOpCommit = 2;
   constexpr int kPhaseIdle = 0;
   constexpr int kPhaseArmed = 2;
@@ -292,6 +305,7 @@ int main() {
     wire.request_id = "bsample-layout-req";
     wire.client_id = kBsampleClientId;
     wire.runtime_id = kBsampleRuntimeId;
+    wire.joint_space = lowlevel::JointSpace_VIRTUAL;
     wire.action_name = "EXTERNAL";
     wire.layout_fingerprint = kHighBitLayoutFingerprint;
     flatbuffers::FlatBufferBuilder builder;
@@ -403,7 +417,7 @@ int main() {
     controlled_revo.axes[kEERevo2AuxAxis] = thumb_aux;
     grasp.ConfigureEE(controlled_revo, std::vector<float>(kEERevo2AxisCount, 0.1f));
 
-    Request req{4, 1, "grasp-req", "EXTERNAL", 7, 0, kCurrentRuntimeId};
+    Request req{kControlVersion, 1, "grasp-req", "EXTERNAL", 7, 0, kCurrentRuntimeId};
     const auto prep = grasp.RequestControl(req, kBaseNs);
     assert(prep.accepted);
     req.operation = 2;

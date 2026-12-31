@@ -14,6 +14,7 @@ static_assert(FLATBUFFERS_VERSION_MAJOR == 25 &&
              "Non-compatible flatbuffers version included");
 
 #include "aorta_base_generated.h"
+#include "body_common_generated.h"
 
 namespace locomotion_sdk {
 
@@ -29,21 +30,21 @@ enum ControlActionPhase : uint8_t {
   ControlActionPhase_ARMED = 2,
   /// The action is preparing a transition or COMMIT was admitted; not yet confirmed RUNNING.
   ControlActionPhase_TRANSITIONING = 3,
-  /// The actual action and confirmed control context match and are running; ACK alone is insufficient.
+  /// The actual action and confirmed control context match and are running; ACK alone is
+  /// insufficient.
   ControlActionPhase_RUNNING = 4,
   /// Valid motion input timed out and the original runtime entered its safety Hold.
   ControlActionPhase_TIMEOUT_HOLD = 5,
-  /// Cancellation took effect; safe exit/cleanup may still be pending, not proof of physical silence.
+  /// Cancellation took effect; safe exit/cleanup may still be pending, not proof of physical
+  /// silence.
   ControlActionPhase_CANCELLED = 6,
-  /// Legacy lease-expiry value; the current no-auto-expiry implementation does not produce it.
-  ControlActionPhase_EXPIRED = 7,
   /// The robot FSM is in emergency; this is not ordinary control cancellation.
-  ControlActionPhase_EMERGENCY = 8,
+  ControlActionPhase_EMERGENCY = 7,
   ControlActionPhase_MIN = ControlActionPhase_IDLE,
   ControlActionPhase_MAX = ControlActionPhase_EMERGENCY
 };
 
-inline const ControlActionPhase (&EnumValuesControlActionPhase())[9] {
+inline const ControlActionPhase (&EnumValuesControlActionPhase())[8] {
   static const ControlActionPhase values[] = {
     ControlActionPhase_IDLE,
     ControlActionPhase_PREPARING,
@@ -52,14 +53,13 @@ inline const ControlActionPhase (&EnumValuesControlActionPhase())[9] {
     ControlActionPhase_RUNNING,
     ControlActionPhase_TIMEOUT_HOLD,
     ControlActionPhase_CANCELLED,
-    ControlActionPhase_EXPIRED,
     ControlActionPhase_EMERGENCY
   };
   return values;
 }
 
 inline const char * const *EnumNamesControlActionPhase() {
-  static const char * const names[10] = {
+  static const char * const names[9] = {
     "IDLE",
     "PREPARING",
     "ARMED",
@@ -67,7 +67,6 @@ inline const char * const *EnumNamesControlActionPhase() {
     "RUNNING",
     "TIMEOUT_HOLD",
     "CANCELLED",
-    "EXPIRED",
     "EMERGENCY",
     nullptr
   };
@@ -99,13 +98,14 @@ struct ControlStatus FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_REJECT_COUNT = 30,
     VT_INGRESS_DROP_COUNT = 32,
     VT_STAMP_MONOTONIC_NS = 34,
-    VT_RUNTIME_ID = 36
+    VT_RUNTIME_ID = 36,
+    VT_ACTIVE_JOINT_SPACE = 38
   };
   /// Transport publication metadata; not control authority or physical-send evidence.
   const aorta::sys::AortaHeader *aorta_header() const {
     return GetPointer<const aorta::sys::AortaHeader *>(VT_AORTA_HEADER);
   }
-  /// Control snapshot wire revision4; missing/old versions do not grant numeric authority.
+  /// Strict control snapshot wire revision 5; missing (0) or mismatched revisions are rejected.
   uint32_t protocol_version() const {
     return GetField<uint32_t>(VT_PROTOCOL_VERSION, 0);
   }
@@ -124,7 +124,7 @@ struct ControlStatus FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   locomotion_sdk::ControlActionPhase action_phase() const {
     return static_cast<locomotion_sdk::ControlActionPhase>(GetField<uint8_t>(VT_ACTION_PHASE, 0));
   }
-  /// Canonical current owner client identity;0 cannot establish an owned context.
+  /// Canonical current owner client identity; 0 cannot establish an owned context.
   uint64_t client_id() const {
     return GetField<uint64_t>(VT_CLIENT_ID, 0);
   }
@@ -181,6 +181,10 @@ struct ControlStatus FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint64_t runtime_id() const {
     return GetField<uint64_t>(VT_RUNTIME_ID, 0);
   }
+  /// Active session joint space frozen at PREPARE; UNKNOWN when IDLE.
+  lowlevel::JointSpace active_joint_space() const {
+    return static_cast<lowlevel::JointSpace>(GetField<uint8_t>(VT_ACTIVE_JOINT_SPACE, 0));
+  }
   template <bool B = false>
   bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -203,6 +207,7 @@ struct ControlStatus FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint64_t>(verifier, VT_INGRESS_DROP_COUNT, 8) &&
            VerifyField<uint64_t>(verifier, VT_STAMP_MONOTONIC_NS, 8) &&
            VerifyField<uint64_t>(verifier, VT_RUNTIME_ID, 8) &&
+           VerifyField<uint8_t>(verifier, VT_ACTIVE_JOINT_SPACE, 1) &&
            verifier.EndTable();
   }
 };
@@ -262,6 +267,9 @@ struct ControlStatusBuilder {
   void add_runtime_id(uint64_t runtime_id) {
     fbb_.AddElement<uint64_t>(ControlStatus::VT_RUNTIME_ID, runtime_id, 0);
   }
+  void add_active_joint_space(lowlevel::JointSpace active_joint_space) {
+    fbb_.AddElement<uint8_t>(ControlStatus::VT_ACTIVE_JOINT_SPACE, static_cast<uint8_t>(active_joint_space), 0);
+  }
   explicit ControlStatusBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -291,7 +299,8 @@ inline ::flatbuffers::Offset<ControlStatus> CreateControlStatus(
     uint64_t reject_count = 0,
     uint64_t ingress_drop_count = 0,
     uint64_t stamp_monotonic_ns = 0,
-    uint64_t runtime_id = 0) {
+    uint64_t runtime_id = 0,
+    lowlevel::JointSpace active_joint_space = lowlevel::JointSpace_UNKNOWN) {
   ControlStatusBuilder builder_(_fbb);
   builder_.add_runtime_id(runtime_id);
   builder_.add_stamp_monotonic_ns(stamp_monotonic_ns);
@@ -308,6 +317,7 @@ inline ::flatbuffers::Offset<ControlStatus> CreateControlStatus(
   builder_.add_current_action(current_action);
   builder_.add_protocol_version(protocol_version);
   builder_.add_aorta_header(aorta_header);
+  builder_.add_active_joint_space(active_joint_space);
   builder_.add_timeout_hold(timeout_hold);
   builder_.add_action_phase(action_phase);
   return builder_.Finish();
@@ -331,7 +341,8 @@ inline ::flatbuffers::Offset<ControlStatus> CreateControlStatusDirect(
     uint64_t reject_count = 0,
     uint64_t ingress_drop_count = 0,
     uint64_t stamp_monotonic_ns = 0,
-    uint64_t runtime_id = 0) {
+    uint64_t runtime_id = 0,
+    lowlevel::JointSpace active_joint_space = lowlevel::JointSpace_UNKNOWN) {
   auto current_action__ = current_action ? _fbb.CreateString(current_action) : 0;
   return locomotion_sdk::CreateControlStatus(
       _fbb,
@@ -351,7 +362,8 @@ inline ::flatbuffers::Offset<ControlStatus> CreateControlStatusDirect(
       reject_count,
       ingress_drop_count,
       stamp_monotonic_ns,
-      runtime_id);
+      runtime_id,
+      active_joint_space);
 }
 
 inline const locomotion_sdk::ControlStatus *GetControlStatus(const void *buf) {

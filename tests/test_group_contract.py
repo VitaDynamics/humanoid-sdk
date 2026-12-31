@@ -52,7 +52,7 @@ class GroupContractTest(unittest.TestCase):
                   TypedClient=lambda node, raw, decoder: raw,
                   ClientOptions=lambda **kwargs: S(**kwargs),
                   QoS=S(sensor_data=lambda: None, state_update=lambda: None))
-        body_state = S(GetRootAs=lambda value: value, RuntimeId=lambda: None, Joints=lambda: None)
+        body_state = S(GetRootAs=lambda value: value, RuntimeId=lambda: None, MotorJoints=lambda: None, VirtualJoints=lambda: None)
         decoder = S(BodyState=body_state)
         p = patch('locomotion_aorta._state_stream.importlib.import_module',
                   side_effect=lambda name: aorta if name=='aorta'else decoder)

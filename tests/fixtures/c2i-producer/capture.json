@@ -11,7 +11,7 @@
     "end_effector_info": "8dd15eda68f60ce856b7faa6163e0c0783ad03ed7f806b6151bcf6ba1958f484",
     "end_effector_state": "7eaf33a9bebc154b9acc2880a0c41596cdb2b9debb057a24f7b2a9d27c6d81d2",
     "end_effector_touch": "bc44faafde3fa90101f8803389ddfd2f483ab317905b69be6e89a6166e5f2052",
-    "get_robot_info": "a3e4e3a827c3ae282198bdc2f82b1844b03b64b221594ed7ee5b09a8ac8b0ca6"
+    "get_robot_info": "bf6d19c7fe790039c1490e472730cd0e344c4937afd0192f5c34b03970ec38fc"
   },
   "schema_evidence": {
     "bfbs": {
@@ -32,12 +32,11 @@
       },
       "get_robot_info": {
         "artifact_member": "bfbs/get_robot_info.bfbs",
-        "bytes": 19496,
-        "sha256": "a3e4e3a827c3ae282198bdc2f82b1844b03b64b221594ed7ee5b09a8ac8b0ca6"
+        "bytes": 16512,
+        "sha256": "bf6d19c7fe790039c1490e472730cd0e344c4937afd0192f5c34b03970ec38fc"
       }
     },
     "elf": {
-      "path": "/mnt/cache/fangda.zhu/bazel-cache/medium-r1-11-ee-executor-20261201/host/output-base/execroot/_main/bazel-out/x86_64-opt/bin/src/application/locomotion/humanoid/end_effector_command_runtime_test",
       "bytes": 203751336,
       "sha256": "c099d35ce8f450716bb28930958fc06d07e32cb2ea2556d6a602aacfeb8c5890"
     },
@@ -46,11 +45,9 @@
       "bytes": 2397,
       "sha256": "3d62ea0c484f8d4003549880f7dca1cace0a62459c9d8459dd89aad8a3447da0"
     },
-    "boundary": "The supplied native invocation identifies the linked schema commit. BFBS digests and byte lengths were checked against the official 0.1.10 artifact."
+    "boundary": "The producer invocation and ELF identify the original capture. The RobotInfo v3 BFBS digest and size are from the pinned schema pack."
   },
   "source_capture": {
-    "path": "/mnt/cache/fangda.zhu/bazel-cache/medium-r1-11-ee-executor-20261201/host/output-base/execroot/_main/bazel-out/x86_64-opt/testlogs/src/application/locomotion/humanoid/end_effector_command_runtime_test/test.outputs/outputs.zip",
-    "snapshot_path": "/root/workspace/agentflow/artifacts/deliveries/20261223-humanoid-sdk-pr3-104rc1/c2i-producer-0110-deb02bbf/outputs.zip",
     "bytes": 12824,
     "sha256": "6ef24a1112d85d5b4bdf215d17845e9bf8755bc889a6766ac66f9c9980eda8b8"
   },
@@ -64,8 +61,8 @@
     "lock_sha256": "f6d305cbaf78755ae13a163a90055b73b26eeb49f315828a3c6dbd5fda45dbe8"
   },
   "evidence_status": {
-    "raw_capture_status": "CAPTURED_25_FULL_ORIGINAL_PRODUCER_TARGET_PASS",
-    "producer_target_status": "PASSED",
+    "raw_capture_status": "PRESERVED_21_ORIGINAL_END_EFFECTOR_BUFFERS",
+    "producer_target_status": "HISTORICAL_CAPTURE_PASSED",
     "producer_case_counts": {
       "TOTAL": 36,
       "PASSED": 36,
@@ -84,11 +81,31 @@
       "brainco/robot_info.fb"
     ],
     "xml": {
-      "path": "/mnt/cache/fangda.zhu/bazel-cache/medium-r1-11-ee-executor-20261201/host/output-base/execroot/_main/bazel-out/x86_64-opt/testlogs/src/application/locomotion/humanoid/end_effector_command_runtime_test/test.xml",
-      "snapshot_path": "/root/workspace/agentflow/artifacts/deliveries/20261223-humanoid-sdk-pr3-104rc1/c2i-producer-0110-deb02bbf/test.xml",
       "bytes": 11002,
       "sha256": "ec6cfca429a26e2d6cb4884cbb8dcc4f4fdff8621301be8f193785592eede17a"
     }
   },
-  "capture_metadata_origin": "Recorded from the supplied native invocation, XML and outputs ZIP. All 25 FlatBuffers were copied byte for byte."
+  "capture_metadata_origin": "The producer metadata and 21 end-effector buffers are retained from the original native capture. The four RobotInfo replies were migrated deterministically with the pinned FlatBuffers object API. They preserve the captured service, runtime and endpoint data and describe the same synthetic roster. No new native producer run is represented.",
+  "robot_info_migration": {
+    "from_schema_sha256": "a3e4e3a827c3ae282198bdc2f82b1844b03b64b221594ed7ee5b09a8ac8b0ca6",
+    "wheel_version": "0.2.0",
+    "original_robot_info_files": {
+      "brainco/robot_info.fb": {
+        "bytes": 5328,
+        "sha256": "8b2261a32a5fb8888012b5e4d8f1b70ead1ccc80ddf8cff583dd6c2df048fac8"
+      },
+      "linker/robot_info.fb": {
+        "bytes": 3952,
+        "sha256": "6b8043decc290a88f7f006fb7521d8ce4881708f02929a40b54d5adeab2d21c8"
+      },
+      "static/new_runtime_robot_info.fb": {
+        "bytes": 4480,
+        "sha256": "c46205dc4bfa85df05aef009be4f13ff4582411ddb5db452d0345fbd8822fd4b"
+      },
+      "static/robot_info.fb": {
+        "bytes": 4480,
+        "sha256": "b672544bffee89d8e3c2bbc53ee325c312327ecee651a0e2855667ff0b732544"
+      }
+    }
+  }
 }

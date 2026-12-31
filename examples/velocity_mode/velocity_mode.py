@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Velocity mode over SDK 1.0.3rc1 with per-cycle latency records."""
+"""Velocity mode with per-cycle latency records."""
 
 import argparse
 from dataclasses import dataclass
@@ -13,7 +13,8 @@ import time
 import uuid
 
 from locomotion_aorta import (
-    PullController, PullStateSource, PullTransport, BodyCmd, BodyJointCmd, JoyReader, ExternalPhase,
+    BodyCmd, BodyImuLocation, BodySampleStatus, ExternalPhase, JointCmd, JoyReader,
+    PullController, PullStateSource, PullTransport,
 )
 import locomotion_aorta
 
@@ -54,11 +55,14 @@ class StateFrame:
 
 def read_frame(transport, timeout):
     state = transport.wait_state(timeout)
-    hip = next(i for i, location in enumerate(state.imu_location) if location == 0)
-    if not state.imu_state_present[hip]:
-        raise ValueError('HIP IMU state is absent')
+    hips = [i for i, location in enumerate(state.imu_location) if location == BodyImuLocation.HIP]
+    if len(hips) != 1:
+        raise ValueError('BodyState lacks one unambiguous HIP IMU sample')
+    hip = hips[0]
+    if state.imu_status[hip] != BodySampleStatus.OK:
+        raise ValueError('HIP attitude/gyro feedback is invalid')
     values = state.imu_values[hip]
-    return StateFrame(state, state.q, state.dq, values[4:7], values[:4],
+    return StateFrame(state, state.virtual_q, state.virtual_dq, values[4:7], values[:4],
         state.ts_state_pub_us * 1000 if state.ts_state_pub_us else NOT_MEASURED,
         state.received_realtime_ns, realtime_ns(), state.pull_context_receive_stamp_ns)
 
@@ -145,8 +149,8 @@ def run_cycles(policy, frames, directions, log, *, controller, duration, transit
                       applied_session_id=frame.state.applied_session_id,
                       applied_sequence=frame.state.applied_sequence,
                       ts_first_output_us=frame.state.ts_first_output_us,
-                      joint_error_codes=(frame.state.error_code.tolist() if hasattr(frame.state, "error_code")
-                                         else [j.error_code for j in frame.state.joints]))
+                      joint_error_codes=(frame.state.motor_error_code.tolist() if hasattr(frame.state, "motor_error_code")
+                                         else [j.error_code for j in frame.state.motor_joints]))
         if getattr(frame, 'pull_context_receive_stamp_ns', 0):
             record['pull_context_receive_stamp_ns'] = frame.pull_context_receive_stamp_ns
         try:
@@ -171,9 +175,9 @@ def run_cycles(policy, frames, directions, log, *, controller, duration, transit
                 motors = policy.decode(action)
                 record["velocity_command"] = command.tolist()
                 record["raw_action"] = action.tolist()
-            command = BodyCmd(joints=tuple(BodyJointCmd(**m) for m in motors),
+            command = BodyCmd(joints=tuple(JointCmd(**m) for m in motors),
                               input_state_id=frame.state.state_id,
-                              input_state_ts_real_us=frame.state.ts_state_real_us)
+                              input_state_ts_us=frame.state.ts_state_real_us)
             record["target_q"] = [motor.q for motor in command.joints]
             if stop.is_set():
                 break
@@ -271,10 +275,10 @@ def main():
         print(format_robot_info(response))
         log = CycleLog(args.log, metadata)
         log.write(dict(record_type="roster", joint_names=policy.order,
-                       roster_version=response.info.body.roster_version,
-                       is_mock=[j.is_mock for j in response.info.body.joints],
-                       supported_fields=[j.supported_fields for j in response.info.body.joints],
-                       valid_limits=[j.valid_limits for j in response.info.body.joints]))
+                       layout_fingerprint=response.info.body.layout_fingerprint,
+                       is_mock=[j.is_mock for j in response.info.body.virtual_joints],
+                       supported_fields=[j.limits.supported_fields for j in response.info.body.virtual_joints],
+                       valid_limits=[j.limits.valid_limits for j in response.info.body.virtual_joints]))
         log.write(dict(record_type="preflight", timestamp_ns=realtime_ns(),
                        current_action=status.current_action,
                        phase=status.phase.value,

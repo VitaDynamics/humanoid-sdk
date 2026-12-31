@@ -54,6 +54,7 @@ struct ControlStatusMsg {
   std::optional<std::uint64_t> ingress_drop_count;
   std::optional<std::uint64_t> stamp_monotonic_ns;
   std::optional<std::uint64_t> runtime_id;
+  std::optional<::lowlevel::JointSpace> active_joint_space;
 };
 #endif  // AORTA_TYPED_WRAPPER_TABLE_MSG_LOCOMOTION_SDK_CONTROLSTATUSMSG_DEFINED
 
@@ -183,6 +184,9 @@ inline flatbuffers::Offset<locomotion_sdk::ControlStatus> BuildControlStatusType
   }
   if (msg.runtime_id.has_value()) {
     root_builder.add_runtime_id(msg.runtime_id.value());
+  }
+  if (msg.active_joint_space.has_value()) {
+    root_builder.add_active_joint_space(msg.active_joint_space.value());
   }
   return root_builder.Finish();
 }

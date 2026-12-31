@@ -1,3 +1,4 @@
+from body_fixtures import named_roster
 """Single CLI entry with synthetic endpoints and the original Body lifecycle.
 
 Uses real new DTO/codec fields and the shared controller allocator. This is
@@ -181,7 +182,6 @@ class EndEffectorExampleTest(unittest.TestCase):
         self.assertEqual(c.calls.count('exit_external'),1)
 
     def test_bsample_ee_only_prepare_commit_cancel_echoes_layout_fingerprint(self):
-        bsample_roster_version = 2
         bsample_fingerprint = 0xB5A11E0000000001
         waist_slots = slice(13, 15)
         left_wrist_slots = slice(19, 22)
@@ -203,9 +203,7 @@ class EndEffectorExampleTest(unittest.TestCase):
         c.wait_state = Mock(side_effect=AssertionError('Body read'))
         base_reply = c.transport.get_robot_info(info_timeout_s)
         bsample_body = replace(
-            base_reply.info.body,
-            roster_version=bsample_roster_version,
-            joint_names=tuple(bsample_names),
+            named_roster(base_reply.info.body, bsample_names),
             layout_fingerprint=bsample_fingerprint,
         )
         bsample_reply = replace(base_reply, info=replace(base_reply.info, body=bsample_body))
@@ -835,7 +833,7 @@ class EndEffectorExampleTest(unittest.TestCase):
             source,connection,client=Mock(),Mock(),Mock()
             source.return_value.__enter__=Mock(return_value=connection)
             source.return_value.__exit__=Mock(return_value=False)
-            connection.get_robot_info.return_value=robot_info_reply()
+            connection.get_robot_info.return_value=robot_info_reply(compact=False)
             client.return_value.__enter__=Mock(return_value=Mock(side='right'))
             client.return_value.__exit__=Mock(return_value=False)
             controller=Mock()
@@ -850,7 +848,7 @@ class EndEffectorExampleTest(unittest.TestCase):
         source,connection,client,controller=Mock(),Mock(),Mock(),Mock()
         source.return_value.__enter__=Mock(return_value=connection)
         source.return_value.__exit__=Mock(return_value=False)
-        connection.get_robot_info.return_value=robot_info_reply()
+        connection.get_robot_info.return_value=robot_info_reply(compact=False)
         with patch('builtins.print') as printed:
             demo.main(['--side','none'],_state_source_factory=source,
                       _client_factory=client,_controller_factory=controller)
@@ -863,7 +861,7 @@ class EndEffectorExampleTest(unittest.TestCase):
         source, connection, client, controller = Mock(), Mock(), Mock(), Mock()
         source.return_value.__enter__ = Mock(return_value=connection)
         source.return_value.__exit__ = Mock(return_value=False)
-        connection.get_robot_info.return_value = replace(robot_info_reply(), runtime_id=0)
+        connection.get_robot_info.return_value = replace(robot_info_reply(compact=False), runtime_id=0)
         with self.assertRaisesRegex(RuntimeError, 'startup identity'):
             demo.main(['--side', 'right'], _state_source_factory=source,
                       _client_factory=client, _controller_factory=controller)
@@ -1196,7 +1194,7 @@ class PartialFeedbackGuardTest(unittest.TestCase):
         with patch.object(self.client, 'wait_info', wraps=self.client.wait_info) as wait:
             self.assertIs(demo._current_info(self.client, .1), accepted)
             self.harness.transport.get_robot_info = lambda timeout: replace(
-                robot_info_reply(), runtime_id=101)
+                robot_info_reply(compact=False), runtime_id=101)
             with self.assertRaisesRegex(ValueError, 'new connection'):
                 self.harness.controller.get_robot_info(.1)
             with self.assertRaisesRegex(ValueError, 'recreate the client'):
@@ -1299,7 +1297,7 @@ class PartialFeedbackGuardTest(unittest.TestCase):
         self.node.emit('left','info',info_object(runtime=101))
         self.assertEqual(self.client.info.runtime_id, 100)
         self.harness.transport.get_robot_info = lambda timeout: replace(
-            robot_info_reply(), runtime_id=101)
+            robot_info_reply(compact=False), runtime_id=101)
         with self.assertRaises(ValueError):
             self.harness.controller.get_robot_info(.1)
         with self.assertRaises(ValueError):
@@ -1654,7 +1652,7 @@ class VendorExamplesTest(unittest.TestCase):
         from test_fixed_stand_pose import body_info
 
         self.setup_case()
-        reply = robot_info_reply()
+        reply = robot_info_reply(compact=False)
         self.control.transport.get_robot_info = lambda timeout: replace(
             reply, runtime_id=100, info=replace(reply.info, body=body_info()))
         flags = self.op3_pattern_flags('sine')

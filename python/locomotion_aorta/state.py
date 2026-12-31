@@ -1,16 +1,16 @@
-"""Read-only body31 subscriptions and independently owned, lazy snapshots."""
+"""Read-only body feedback subscriptions and independently owned, lazy snapshots."""
 from __future__ import annotations
 
 import threading
 import time
 import uuid
-import struct
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
 
-from ._body_codec import decode_body_state, _require_body_joints
-from .body_types import BODY_STATE_PROTOCOL_VERSION, BodyState
+from ._body_codec import decode_body_state
+from ._native_body_codec import _state_decoder
+from .body_types import BodyState
 from .controller import _deadline, _RuntimeBinding, _nonempty_text
 from ._state_stream import create_state_stream
 
@@ -108,14 +108,13 @@ class BodyStateSource:
         # Direct host clock reads at callback entry, with no offset conversion.
         monotonic_ns = time.monotonic_ns()
         realtime_ns = time.time_ns()
+        from ._body_cmd_native import read_state_runtime_id
+
+        _state_decoder()  # Validate the native schema before admitting snapshots.
         try:
             payload = bytes(payload)
-            view = decoder(payload)
-            if view.ProtocolVersion() != BODY_STATE_PROTOCOL_VERSION:
-                return
-            runtime = view.RuntimeId()
-            _require_body_joints(view)
-        except (ValueError, TypeError, AttributeError, IndexError, OverflowError, struct.error):
+            runtime = read_state_runtime_id(payload)
+        except (TypeError, ValueError):
             return
         with self._condition:
             if (not self._closed and not self._runtime_binding.poisoned and self._runtime_binding.runtime_id is not None
